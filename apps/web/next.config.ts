@@ -1,8 +1,8 @@
 import type { NextConfig } from 'next';
 
 const isDev = process.env.NODE_ENV !== 'production';
-// Staging and preview sites must never be indexed: they duplicate the live site's content.
-const isLiveSite = process.env.APP_ENV === 'production';
+// Staging and preview deployments must never be indexed: they duplicate the live site's content.
+const isStaging = process.env.APP_ENV === 'staging';
 
 // Pages get a per-request nonce CSP from src/proxy.ts. API responses (JSON and files) get a
 // policy that allows nothing to run.
@@ -34,7 +34,7 @@ const config: NextConfig = {
           { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
           { key: 'X-Frame-Options', value: 'DENY' },
           { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=()' },
-          ...(isLiveSite ? [] : [{ key: 'X-Robots-Tag', value: 'noindex, nofollow' }]),
+          ...(isStaging ? [{ key: 'X-Robots-Tag', value: 'noindex, nofollow' }] : []),
           ...(isDev
             ? []
             : [
