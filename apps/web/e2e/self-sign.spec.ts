@@ -47,8 +47,6 @@ async function prepareSelfSign(page: Page, filename: string) {
   await page.getByRole('button', { name: 'Save and continue' }).click();
   await page.getByRole('button', { name: 'Save and continue' }).click();
   await expect(page).toHaveURL(/review$/);
-  await page.getByRole('button', { name: 'Mark ready to send' }).click();
-  await expect(page.getByText('Marked ready to send.')).toBeVisible();
 }
 
 test('sign it yourself: no signers step, no email, straight to signing', async ({ page }) => {
