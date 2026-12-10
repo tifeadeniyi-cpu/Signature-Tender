@@ -1,20 +1,20 @@
 'use client';
-import { useId, useState, useTransition } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ArrowDown, ArrowUp, Plus, Trash2, UserRound } from 'lucide-react';
 import type { RecipientRole } from '@st/core';
-import type { ActionState } from '@/lib/action-result';
 import { Card, CardHeader } from '@/components/ui/card';
 import { Button, buttonClass } from '@/components/ui/button';
 import { Alert } from '@/components/ui/feedback';
-import { FormStatus } from '@/components/ui/form-status';
 import { colorFor } from '@/components/documents/colors';
-import { saveRecipientsAction } from '../../../actions';
+import { useAutosave } from '@/components/documents/use-autosave';
+import { SaveProblem, SaveStatus, RestoreBackup } from '@/components/documents/save-status';
+import { saveRecipientsDraft } from '../../../actions';
 import Link from 'next/link';
 
 type Row = {
-  key: string;
-  id?: string;
+  /** Stable id: the saved recipient's id, or one chosen here for a new person. */
+  id: string;
   name: string;
   email: string;
   role: RecipientRole;
@@ -23,11 +23,12 @@ type Row = {
 };
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-let counter = 0;
-const newKey = () => `new-${++counter}`;
+const newId = () => crypto.randomUUID();
+type Draft = { orderEnabled: boolean; rows: Row[] };
 
 export function SignersEditor({
   documentId,
+  version,
   disabled,
   maxSigners,
   roles,
@@ -36,20 +37,22 @@ export function SignersEditor({
   fieldCounts,
 }: {
   documentId: string;
+  /** Version of the saved recipients, for the stale-copy check. */
+  version: string;
   disabled: boolean;
   maxSigners: number;
   roles: { value: RecipientRole; label: string; description: string; canHaveFields: boolean }[];
-  initial: Omit<Row, 'key'>[];
+  initial: Row[];
   initialOrderEnabled: boolean;
   fieldCounts: Record<string, number>;
 }) {
   const router = useRouter();
   const [rows, setRows] = useState<Row[]>(() =>
     initial.length
-      ? initial.map((r) => ({ ...r, key: r.id ?? newKey() }))
+      ? initial
       : [
           {
-            key: newKey(),
+            id: newId(),
             name: '',
             email: '',
             role: 'signer',
@@ -59,15 +62,23 @@ export function SignersEditor({
         ],
   );
   const [orderEnabled, setOrderEnabled] = useState(initialOrderEnabled);
-  const [state, setState] = useState<ActionState>(null);
-  const [pending, start] = useTransition();
+  /** People removed here who had fields, kept so the removal can be undone before it is saved. */
+  const [removed, setRemoved] = useState<Row[]>([]);
+  /** Recipients whose field removal the sender has confirmed. */
+  const [confirmedLoss, setConfirmedLoss] = useState<Set<string>>(new Set());
+  const [going, setGoing] = useState(false);
+  const immediate = useRef(false);
+  const structural = (fn: () => void) => {
+    immediate.current = true;
+    fn();
+  };
 
   const signerCount = rows.filter((r) => r.role === 'signer').length;
   const emails = rows.map((r) => r.email.trim().toLowerCase()).filter(Boolean);
   const dupes = new Set(emails.filter((e, i) => emails.indexOf(e) !== i));
 
-  const update = (key: string, patch: Partial<Row>) =>
-    setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...patch } : r)));
+  const patch = (id: string, p: Partial<Row>) =>
+    setRows((rs) => rs.map((r) => (r.id === id ? { ...r, ...p } : r)));
   const move = (i: number, dir: -1 | 1) =>
     setRows((rs) => {
       const next = [...rs];
@@ -77,45 +88,79 @@ export function SignersEditor({
       return next;
     });
 
-  function problems(): string | null {
-    if (signerCount === 0) return 'Add at least one signer.';
-    if (signerCount > maxSigners) return `A signing request includes up to ${maxSigners} signers.`;
-    for (const r of rows) {
+  const canHaveFields = (role: RecipientRole) =>
+    roles.find((x) => x.value === role)?.canHaveFields ?? false;
+  // Saving these changes would delete fields: hold the save until the sender confirms.
+  const losingFields = rows.filter(
+    (r) => (fieldCounts[r.id] ?? 0) > 0 && !canHaveFields(r.role) && !confirmedLoss.has(r.id),
+  );
+  const pendingRemoval = removed.filter((r) => !confirmedLoss.has(r.id));
+
+  function problems(d: Draft): string | null {
+    const signers = d.rows.filter((r) => r.role === 'signer').length;
+    if (signers === 0) return 'Add at least one signer.';
+    if (signers > maxSigners) return `A signing request includes up to ${maxSigners} signers.`;
+    for (const r of d.rows) {
       if (!r.name.trim()) return 'Every recipient needs a name.';
       if (!EMAIL_RE.test(r.email.trim()))
         return `Enter a valid email for ${r.name || 'each recipient'}.`;
     }
-    if (dupes.size) return 'Each person can appear once. Remove the duplicate email.';
+    const all = d.rows.map((r) => r.email.trim().toLowerCase());
+    if (new Set(all).size !== all.length)
+      return 'Each person can appear once. Remove the duplicate email.';
     return null;
   }
 
-  function save(next?: string) {
-    const p = problems();
-    if (p) return setState({ ok: false, message: p });
-    start(async () => {
-      const res = await saveRecipientsAction(documentId, {
-        signingOrderEnabled: orderEnabled,
-        recipients: rows.map((r, i) => ({
-          id: r.id,
-          name: r.name.trim(),
-          email: r.email.trim(),
-          role: r.role,
-          signingOrder: orderEnabled ? i + 1 : 1,
-          authMethod: r.authMethod,
-        })),
-      });
-      setState(res);
-      if (res?.ok) {
-        if (next) router.push(next);
-        else router.refresh();
-      }
-    });
+  const auto = useAutosave<Draft>({
+    enabled: !disabled,
+    storageKey: `st:draft:${documentId}:recipients`,
+    initialValue: { orderEnabled: initialOrderEnabled, rows },
+    initialVersion: version,
+    validate: (d) =>
+      problems(d) ??
+      (losingFields.length || pendingRemoval.length
+        ? 'Confirm the field changes below first.'
+        : null),
+    save: async (d, base) => {
+      const r = await saveRecipientsDraft(
+        documentId,
+        {
+          signingOrderEnabled: d.orderEnabled,
+          recipients: d.rows.map((r, i) => ({
+            id: r.id,
+            name: r.name.trim(),
+            email: r.email.trim(),
+            role: r.role,
+            signingOrder: d.orderEnabled ? i + 1 : 1,
+            authMethod: r.authMethod,
+          })),
+        },
+        base,
+      );
+      return r.ok ? { ok: true, version: r.versions.recipients } : r;
+    },
+  });
+  const { update } = auto;
+  useEffect(() => {
+    update({ orderEnabled, rows }, { immediate: immediate.current });
+    immediate.current = false;
+    // Confirmations change what may be saved, so re-check after them too.
+  }, [orderEnabled, rows, confirmedLoss, removed, update]);
+
+  async function next(href: string) {
+    setGoing(true);
+    const ok = await auto.flush();
+    // Stay busy until the next step loads, so a second click cannot land on this step again.
+    if (ok) router.push(href);
+    else setGoing(false);
   }
 
-  const losingFields = rows.filter(
-    (r) =>
-      r.id && (fieldCounts[r.id] ?? 0) > 0 && !roles.find((x) => x.value === r.role)?.canHaveFields,
-  );
+  function removeRow(r: Row) {
+    structural(() => {
+      if ((fieldCounts[r.id] ?? 0) > 0) setRemoved((rs) => [...rs, r]);
+      setRows((rs) => rs.filter((x) => x.id !== r.id));
+    });
+  }
 
   return (
     <div className="grid gap-6 lg:grid-cols-[1fr_300px]">
@@ -124,13 +169,23 @@ export function SignersEditor({
           title="Who needs to sign?"
           description={`Up to ${maxSigners} signers per request. Reviewers and people who receive a copy do not count toward that limit.`}
         />
-        <fieldset disabled={disabled || pending} className="flex flex-col gap-4">
+        <RestoreBackup
+          auto={auto}
+          onRestore={(d) => {
+            setOrderEnabled(d.orderEnabled);
+            setRows(d.rows);
+          }}
+        />
+        <fieldset disabled={disabled} className="mt-4 flex flex-col gap-4">
           <label className="flex items-center gap-3 text-sm text-heading">
             <input
               type="checkbox"
               className="size-4 accent-[var(--color-primary)]"
               checked={orderEnabled}
-              onChange={(e) => setOrderEnabled(e.target.checked)}
+              onChange={(e) => {
+                const on = e.target.checked;
+                structural(() => setOrderEnabled(on));
+              }}
             />
             Set signing order (people sign one after another, in the order listed)
           </label>
@@ -140,7 +195,7 @@ export function SignersEditor({
               const dup = dupes.has(r.email.trim().toLowerCase());
               return (
                 <li
-                  key={r.key}
+                  key={r.id}
                   className="rounded-xl border border-border p-4"
                   style={{ borderLeft: `4px solid ${c.border}` }}
                 >
@@ -159,7 +214,7 @@ export function SignersEditor({
                           <button
                             type="button"
                             className="rounded p-1.5 hover:bg-blush disabled:opacity-30"
-                            onClick={() => move(i, -1)}
+                            onClick={() => structural(() => move(i, -1))}
                             disabled={i === 0}
                             aria-label={`Move ${r.name || 'recipient'} up`}
                           >
@@ -168,7 +223,7 @@ export function SignersEditor({
                           <button
                             type="button"
                             className="rounded p-1.5 hover:bg-blush disabled:opacity-30"
-                            onClick={() => move(i, 1)}
+                            onClick={() => structural(() => move(i, 1))}
                             disabled={i === rows.length - 1}
                             aria-label={`Move ${r.name || 'recipient'} down`}
                           >
@@ -179,7 +234,7 @@ export function SignersEditor({
                       <button
                         type="button"
                         className="rounded p-1.5 text-error hover:bg-error-bg disabled:opacity-30"
-                        onClick={() => setRows((rs) => rs.filter((x) => x.key !== r.key))}
+                        onClick={() => removeRow(r)}
                         disabled={rows.length === 1}
                         aria-label={`Remove ${r.name || 'recipient'}`}
                       >
@@ -191,21 +246,21 @@ export function SignersEditor({
                     <Input
                       label="Full name"
                       value={r.name}
-                      onChange={(v) => update(r.key, { name: v })}
+                      onChange={(v) => patch(r.id, { name: v })}
                       autoComplete="off"
                     />
                     <Input
                       label="Email"
                       type="email"
                       value={r.email}
-                      onChange={(v) => update(r.key, { email: v })}
+                      onChange={(v) => patch(r.id, { email: v })}
                       error={dup ? 'Already listed' : undefined}
                       autoComplete="off"
                     />
                     <Select
                       label="Role"
                       value={r.role}
-                      onChange={(v) => update(r.key, { role: v as RecipientRole })}
+                      onChange={(v) => structural(() => patch(r.id, { role: v as RecipientRole }))}
                     >
                       {roles.map((x) => (
                         <option key={x.value} value={x.value}>
@@ -216,7 +271,9 @@ export function SignersEditor({
                     <Select
                       label="Verification"
                       value={r.authMethod}
-                      onChange={(v) => update(r.key, { authMethod: v as Row['authMethod'] })}
+                      onChange={(v) =>
+                        structural(() => patch(r.id, { authMethod: v as Row['authMethod'] }))
+                      }
                     >
                       <option value="email_link">Email link</option>
                       <option value="email_code">Email link + code</option>
@@ -234,7 +291,7 @@ export function SignersEditor({
                 setRows((rs) => [
                   ...rs,
                   {
-                    key: newKey(),
+                    id: newId(),
                     name: '',
                     email: '',
                     role: 'signer',
@@ -251,40 +308,105 @@ export function SignersEditor({
         </fieldset>
         {losingFields.length ? (
           <Alert tone="warning" className="mt-4">
-            Fields placed for {losingFields.map((r) => r.name).join(', ')} will be removed when you
-            save, because their new role does not sign.
+            <span className="flex flex-col gap-2">
+              <span>
+                {losingFields.map((r) => r.name).join(', ')}{' '}
+                {losingFields.length === 1 ? 'has' : 'have'} fields placed, but the new role does not
+                sign. Changing the role removes{' '}
+                {losingFields.reduce((n, r) => n + (fieldCounts[r.id] ?? 0), 0)} field(s).
+              </span>
+              <span className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="danger"
+                  onClick={() =>
+                    structural(() =>
+                      setConfirmedLoss((s) => new Set([...s, ...losingFields.map((r) => r.id)])),
+                    )
+                  }
+                >
+                  Change role and remove fields
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  onClick={() =>
+                    structural(() =>
+                      setRows((rs) =>
+                        rs.map((r) =>
+                          losingFields.some((l) => l.id === r.id)
+                            ? { ...r, role: initial.find((x) => x.id === r.id)?.role ?? 'signer' }
+                            : r,
+                        ),
+                      ),
+                    )
+                  }
+                >
+                  Keep the fields
+                </Button>
+              </span>
+            </span>
+          </Alert>
+        ) : null}
+        {pendingRemoval.length ? (
+          <Alert tone="warning" className="mt-4">
+            <span className="flex flex-col gap-2">
+              <span>
+                Removing {pendingRemoval.map((r) => r.name || 'this recipient').join(', ')} also
+                removes {pendingRemoval.reduce((n, r) => n + (fieldCounts[r.id] ?? 0), 0)} field(s)
+                placed for them. You can reassign fields on the Fields step instead.
+              </span>
+              <span className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="danger"
+                  onClick={() =>
+                    structural(() =>
+                      setConfirmedLoss((s) => new Set([...s, ...pendingRemoval.map((r) => r.id)])),
+                    )
+                  }
+                >
+                  Remove and delete their fields
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  onClick={() =>
+                    structural(() => {
+                      setRows((rs) => [...rs, ...pendingRemoval]);
+                      setRemoved((rs) => rs.filter((r) => confirmedLoss.has(r.id)));
+                    })
+                  }
+                >
+                  Undo
+                </Button>
+              </span>
+            </span>
           </Alert>
         ) : null}
         <div className="mt-4 flex flex-col gap-3">
-          <FormStatus state={state} />
-          <div className="flex flex-wrap justify-between gap-2">
+          <SaveProblem auto={auto} />
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <Link
               href={`/app/documents/${documentId}/prepare/document`}
               className={buttonClass('ghost')}
             >
               Back
             </Link>
-            {disabled ? (
-              <Link
-                href={`/app/documents/${documentId}/prepare/fields`}
-                className={buttonClass('primary')}
+            <span className="flex flex-wrap items-center gap-3">
+              {!disabled ? <SaveStatus auto={auto} /> : null}
+              <Button
+                type="button"
+                loading={going}
+                onClick={() => void next(`/app/documents/${documentId}/prepare/fields`)}
               >
-                Next: Fields
-              </Link>
-            ) : (
-              <span className="flex gap-2">
-                <Button type="button" variant="secondary" onClick={() => save()} loading={pending}>
-                  Save
-                </Button>
-                <Button
-                  type="button"
-                  onClick={() => save(`/app/documents/${documentId}/prepare/fields`)}
-                  disabled={pending}
-                >
-                  Save and continue
-                </Button>
-              </span>
-            )}
+                {disabled ? 'Next: Fields' : 'Save and continue'}
+              </Button>
+            </span>
           </div>
         </div>
       </Card>
