@@ -24,6 +24,10 @@ export const user = pgTable(
     emailVerified: boolean('email_verified').notNull().default(false),
     image: text('image'),
     twoFactorEnabled: boolean('two_factor_enabled').default(false),
+    /** New sign-ins (sessions created). Drives the "protect your account" prompt. */
+    signInCount: integer('sign_in_count').notNull().default(0),
+    /** "Remind me later" on the two-factor prompt hides it until this time. */
+    securityPromptSnoozedUntil: timestamp('security_prompt_snoozed_until', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },

@@ -1,4 +1,4 @@
-import { cookies } from 'next/headers';
+import { cookies, headers } from 'next/headers';
 import {
   formatMoney,
   getConfigValue,
@@ -7,11 +7,13 @@ import {
   hasSentDocument,
   isFounder,
   isPlatformAdmin,
+  shouldShowSecurityPrompt,
 } from '@st/core';
 import { listLibrary } from '@st/core/studio/server';
 import { AppSidebar } from '@/components/shell/sidebar';
 import { SIDEBAR_COOKIE, visibleNav } from '@/components/shell/nav';
 import { Topbar } from '@/components/shell/topbar';
+import { ProtectAccountPrompt } from '@/components/security/protect-account-prompt';
 import { requireWorkspace } from '@/lib/session';
 import { db } from '@/lib/db';
 import { env } from '@/lib/env';
@@ -56,8 +58,16 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           : 'Staff admin',
       }
     : null;
+  // "Protect your account": after a few sign-ins without two-factor or a passkey. Not on the
+  // security page itself, where they set it up.
+  const onSecurityPage = ((await headers()).get('x-pathname') ?? '').startsWith(
+    '/app/settings/security',
+  );
+  const securityPrompt =
+    !onSecurityPage && (await shouldShowSecurityPrompt(db(), ctx.user.id).catch(() => false));
   return (
     <div className="flex min-h-dvh">
+      {securityPrompt ? <ProtectAccountPrompt /> : null}
       <AppSidebar
         items={nav}
         cta={cta}
