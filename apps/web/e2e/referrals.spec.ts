@@ -49,8 +49,6 @@ async function paidSelfSign(page: Page) {
   await page.getByRole('button', { name: 'Save and continue' }).click();
   await page.getByRole('button', { name: 'Save and continue' }).click();
   await expect(page).toHaveURL(/review$/);
-  await page.getByRole('button', { name: 'Mark ready to send' }).click();
-  await expect(page.getByText('Marked ready to send.')).toBeVisible();
   await page.getByRole('checkbox', { name: /This document is not one of these/ }).check();
   await page.getByRole('button', { name: 'Pay and sign now' }).click();
   await page.getByRole('button', { name: 'Pay' }).click();

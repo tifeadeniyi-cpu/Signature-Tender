@@ -163,7 +163,7 @@ export default async function ReviewStep({ params }: { params: Promise<{ id: str
         </div>
         <aside className="flex h-fit flex-col gap-4 lg:sticky lg:top-4">
           <Card>
-            <h2 className="font-display text-xl">Ready to send?</h2>
+            <h2 className="font-display text-xl">Before you send</h2>
             {issues.length === 0 ? (
               <p className="mt-3 flex items-start gap-2 text-sm text-success">
                 <CircleCheck className="mt-0.5 size-4 shrink-0" aria-hidden /> Everything needed is
@@ -192,7 +192,6 @@ export default async function ReviewStep({ params }: { params: Promise<{ id: str
               documentId={id}
               canEdit={data.canEdit}
               ready={issues.length === 0}
-              status={doc.status}
               sendBlockedReason={sendBlockedReason}
               testEnabled={testSending}
               liveNote={liveNote}

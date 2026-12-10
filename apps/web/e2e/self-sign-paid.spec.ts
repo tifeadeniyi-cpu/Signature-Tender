@@ -60,8 +60,6 @@ async function prepareSelfSign(page: Page, filename: string) {
   await page.getByRole('button', { name: 'Save and continue' }).click();
   await page.getByRole('button', { name: 'Save and continue' }).click();
   await expect(page).toHaveURL(/review$/);
-  await page.getByRole('button', { name: 'Mark ready to send' }).click();
-  await expect(page.getByText('Marked ready to send.')).toBeVisible();
 }
 
 test('sign it yourself: pay $0.99, then sign at once without using a credit', async ({ page }) => {

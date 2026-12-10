@@ -230,8 +230,6 @@ test('design as a guest, sign up, pay $0.99 and download the files', async ({ pa
   await sender.getByRole('button', { name: 'Save and continue' }).click();
   await sender.getByRole('button', { name: 'Save and continue' }).click();
   await expect(sender).toHaveURL(/review$/);
-  await sender.getByRole('button', { name: 'Mark ready to send' }).click();
-  await expect(sender.getByText('Marked ready to send.')).toBeVisible();
   await sender.getByRole('checkbox', { name: /This document is not one of these/ }).check();
   await sender.getByRole('button', { name: 'Send test request' }).click();
   await expect(sender.getByRole('heading', { name: 'Recipients' })).toBeVisible();

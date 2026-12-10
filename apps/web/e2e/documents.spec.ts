@@ -12,7 +12,7 @@ async function makePdf(pages = 2) {
   return Buffer.from(await doc.save());
 }
 
-test('upload, add signers, place fields, set options and mark ready', async ({ page }) => {
+test('upload, add signers, place fields, set options and reach send', async ({ page }) => {
   await signUpWithWorkspace(page);
   await page.goto('/app/documents');
   await expect(page.getByRole('heading', { name: 'No documents yet' })).toBeVisible();
@@ -124,10 +124,12 @@ test('upload, add signers, place fields, set options and mark ready', async ({ p
 
   await expect(page.getByText('Everything needed is in place.')).toBeVisible();
   await expect(page.getByText('Please sign by Friday.')).toBeVisible();
+  // No separate "mark ready" step: once nothing needs fixing, only the document-type
+  // confirmation stands between the sender and the send button.
+  await expect(page.getByRole('button', { name: 'Mark ready to send' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Send test request' })).toBeDisabled();
-  await page.getByRole('button', { name: 'Mark ready to send' }).click();
-  await expect(page.getByText('Marked ready to send.')).toBeVisible();
-  await expect(page.getByText('Ready to send').first()).toBeVisible();
+  await page.getByRole('checkbox', { name: /This document is not one of these/ }).check();
+  await expect(page.getByRole('button', { name: 'Send test request' })).toBeEnabled();
 
   // Field persisted across reloads.
   await page.goto(page.url().replace('/review', '/fields'));

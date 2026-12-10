@@ -54,7 +54,6 @@ async function sendRequest(browser: Browser, signerEmail: string) {
   await page.getByRole('button', { name: 'Save and continue' }).click();
   await page.getByRole('button', { name: 'Save and continue' }).click();
   await expect(page).toHaveURL(/review$/);
-  await page.getByRole('button', { name: 'Mark ready to send' }).click();
   await page.getByRole('checkbox', { name: /This document is not one of these/ }).check();
   await page.getByRole('button', { name: 'Send test request' }).click();
   await expect(page.getByRole('heading', { name: 'Recipients' })).toBeVisible();

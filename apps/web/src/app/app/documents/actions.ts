@@ -7,7 +7,6 @@ import {
   saveRecipients,
   saveFields,
   saveSettings,
-  markReadyToSend,
   deleteDraft,
   getConfigValue,
   isFeatureEnabled,
@@ -17,7 +16,6 @@ import {
   finalizeRequest,
   verifyRequestIntegrity,
   getDocument,
-  type ReadinessIssue,
 } from '@st/core';
 import { env } from '@/lib/env';
 import { storage } from '@/lib/storage';
@@ -104,28 +102,6 @@ export async function saveSettingsAction(
     (actor) => saveSettings(db(), actor, documentId, input, meta),
     'Settings saved.',
   );
-}
-
-export async function markReadyAction(
-  documentId: string,
-): Promise<{ ok: boolean; message?: string; issues?: ReadinessIssue[] }> {
-  const user = await requireUser();
-  try {
-    const issues = await markReadyToSend(
-      db(),
-      { userId: user.id },
-      documentId,
-      await requestMeta(),
-    );
-    revalidatePath(`/app/documents/${documentId}`, 'layout');
-    revalidatePath('/app/documents');
-    return issues.length
-      ? { ok: false, message: 'A few things need attention first.', issues }
-      : { ok: true, message: 'Marked ready to send.' };
-  } catch (err) {
-    const r = toActionError(err);
-    return { ok: false, message: r?.message ?? 'Something went wrong.' };
-  }
 }
 
 export async function deleteDraftAction(documentId: string): Promise<ActionState> {
