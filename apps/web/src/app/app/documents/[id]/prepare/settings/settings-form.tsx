@@ -1,5 +1,5 @@
 'use client';
-import { useState, useTransition } from 'react';
+import { useEffect, useRef, useState, useTransition } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import type { DocumentSettings } from '@st/core';
@@ -8,6 +8,9 @@ import { Card, CardHeader } from '@/components/ui/card';
 import { Button, buttonClass } from '@/components/ui/button';
 import { FormStatus } from '@/components/ui/form-status';
 import { SignatureDisplayCard } from '@/components/signature-block/display-options';
+import { useAutosave } from '@/components/documents/use-autosave';
+import { SaveProblem, SaveStatus, RestoreBackup } from '@/components/documents/save-status';
+import type { DraftSaveResult } from '@/lib/draft-save';
 
 const METHODS: { value: DocumentSettings['signingMethod']; label: string; hint: string }[] = [
   {
@@ -23,8 +26,17 @@ const METHODS: { value: DocumentSettings['signingMethod']; label: string; hint: 
   },
 ];
 
+type SettingsDraft = { settings: DocumentSettings; emailMessage: string };
+
 export interface SettingsNav {
-  onSave: (input: { settings: DocumentSettings; emailMessage: string }) => Promise<ActionState>;
+  /** Manual save (templates). Documents autosave instead, through `autosave`. */
+  onSave?: (input: SettingsDraft) => Promise<ActionState>;
+  /** Documents: saves as the sender edits, checked against the stored version. */
+  autosave?: {
+    storageKey: string;
+    version: string;
+    save: (input: SettingsDraft, base: string) => Promise<DraftSaveResult>;
+  };
   backHref: string;
   nextHref: string;
   nextLabel: string;
@@ -48,13 +60,48 @@ export function SettingsForm({
   const [message, setMessage] = useState(initialMessage);
   const [state, setState] = useState<ActionState>(null);
   const [pending, start] = useTransition();
-  const set = <K extends keyof DocumentSettings>(k: K, v: DocumentSettings[K]) =>
+  const immediate = useRef(false);
+  const set = <K extends keyof DocumentSettings>(k: K, v: DocumentSettings[K]) => {
+    // Typing (numbers, dates) waits for a pause; switches and choices save straight away.
+    immediate.current = typeof v === 'boolean' || k === 'signingMethod' || k === 'signatureDisplay';
     setS((p) => ({ ...p, [k]: v }));
+  };
   const today = new Date().toISOString().slice(0, 10);
+  const [going, setGoing] = useState(false);
+  const autosaving = Boolean(nav.autosave) && !disabled;
+  const auto = useAutosave<SettingsDraft>({
+    enabled: autosaving,
+    storageKey: nav.autosave?.storageKey ?? 'st:none',
+    initialValue: { settings: initial, emailMessage: initialMessage },
+    initialVersion: nav.autosave?.version ?? '',
+    validate: (d) =>
+      d.settings.expiresAt && d.settings.expiresAt < today
+        ? 'The expiration date must be in the future.'
+        : null,
+    save: async (d, base) => {
+      const r = await nav.autosave!.save(d, base);
+      return r.ok ? { ok: true, version: r.versions.settings } : r;
+    },
+  });
+  const { update } = auto;
+  useEffect(() => {
+    update({ settings: s, emailMessage: message }, { immediate: immediate.current });
+    immediate.current = false;
+  }, [s, message, update]);
+
+  async function next() {
+    setGoing(true);
+    const ok = await auto.flush();
+    // Stay busy until the next step loads, so a second click cannot land on this step again.
+    if (ok) router.push(nav.nextHref);
+    else setGoing(false);
+  }
 
   function save(next?: string) {
+    if (!nav.onSave) return;
+    const onSave = nav.onSave;
     start(async () => {
-      const res = await nav.onSave({ settings: s, emailMessage: message });
+      const res = await onSave({ settings: s, emailMessage: message });
       setState(res);
       if (res?.ok) {
         if (next) router.push(next);
@@ -65,6 +112,17 @@ export function SettingsForm({
 
   return (
     <fieldset disabled={disabled || pending} className="grid gap-6 lg:grid-cols-2">
+      {autosaving ? (
+        <div className="lg:col-span-2 empty:hidden">
+          <RestoreBackup
+            auto={auto}
+            onRestore={(d) => {
+              setS(d.settings);
+              setMessage(d.emailMessage);
+            }}
+          />
+        </div>
+      ) : null}
       <Card>
         <CardHeader title="Signing method" />
         <div role="radiogroup" aria-label="Signing method" className="flex flex-col gap-2">
@@ -172,11 +230,19 @@ export function SettingsForm({
       />
       <div className="flex flex-col gap-3 lg:col-span-2">
         <FormStatus state={state} />
-        <div className="flex flex-wrap justify-between gap-2">
+        {autosaving ? <SaveProblem auto={auto} /> : null}
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <Link href={nav.backHref} className={buttonClass('ghost')}>
             Back
           </Link>
-          {disabled ? (
+          {autosaving ? (
+            <span className="flex flex-wrap items-center gap-3">
+              <SaveStatus auto={auto} />
+              <Button type="button" onClick={() => void next()} loading={going}>
+                Save and continue
+              </Button>
+            </span>
+          ) : disabled ? (
             <Link href={nav.nextHref} className={buttonClass('primary')}>
               {nav.nextLabel}
             </Link>
