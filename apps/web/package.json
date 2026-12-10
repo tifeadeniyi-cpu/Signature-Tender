@@ -23,6 +23,7 @@
     "@resvg/resvg-js": "^2.6.2",
     "@st/core": "workspace:*",
     "@st/db": "workspace:*",
+    "@stripe/stripe-js": "^10.5.0",
     "better-auth": "^1.7.21",
     "clsx": "^2.1.1",
     "lucide-react": "^1.72.0",

@@ -73,13 +73,17 @@ const server = http.createServer(async (req, res) => {
         ),
         success: p.get('success_url'),
         cancel: p.get('cancel_url'),
+        // Embedded Checkout (the pop-up) has a return_url and a client secret instead of a page.
+        embedded: p.get('ui_mode') === 'embedded_page',
+        returnUrl: p.get('return_url'),
       };
       sessions.set(id, s);
       return json(res, 200, {
         id,
         object: 'checkout.session',
         mode: s.mode,
-        url: `http://localhost:${PORT}/pay/${id}`,
+        url: s.embedded ? null : `http://localhost:${PORT}/pay/${id}`,
+        client_secret: s.embedded ? `${id}_secret_stub` : null,
       });
     }
 
@@ -140,7 +144,7 @@ const server = http.createServer(async (req, res) => {
         customer_details: s.customerEmail ? { email: s.customerEmail } : null,
         metadata: s.metadata,
       });
-      res.writeHead(303, { location: s.success.replace('{CHECKOUT_SESSION_ID}', s.id) });
+      res.writeHead(303, { location: (s.success ?? s.returnUrl).replace('{CHECKOUT_SESSION_ID}', s.id) });
       return res.end();
     }
     json(res, 404, { error: { message: `stub has no route for ${req.method} ${url.pathname}` } });

@@ -87,7 +87,7 @@ export default async function CheckoutPage({
               </Alert>
             ) : null}
             {canPay ? (
-              <PayButton designId={id} label={`Pay ${price} & Unlock`} />
+              <PayButton designId={id} label={`Pay ${price} & Unlock`} price={price} />
             ) : (
               <Alert tone="warning">Purchases are not available right now. Your design is saved in your library.</Alert>
             )}

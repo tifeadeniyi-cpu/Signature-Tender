@@ -54,6 +54,8 @@ export default defineConfig({
         STORAGE_LOCAL_DIR: path.resolve(__dirname, '.storage-e2e'),
         STRIPE_SECRET_KEY: 'sk_test_e2e_stub',
         STRIPE_WEBHOOK_SECRET: E2E_WEBHOOK_SECRET,
+        // Turns on the payment pop-up; the tests stand in for Stripe.js (e2e/stripe-js-fake.ts).
+        STRIPE_PUBLISHABLE_KEY: 'pk_test_e2e_stub',
         STRIPE_API_HOST: 'localhost',
         STRIPE_API_PORT: String(STRIPE_STUB_PORT),
         STRIPE_API_PROTOCOL: 'http',

@@ -7,6 +7,7 @@ import { createPortal } from 'react-dom';
 import { ChevronDown, Menu, X } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import { BRAND_ASSETS } from '@/lib/brand-assets';
+import { authClient } from '@/lib/auth-client';
 
 type NavLink = { label: string; href: string; match?: string };
 type NavGroup = { label: string; items: (NavLink & { description: string })[] };
@@ -117,6 +118,11 @@ export function MarketingNav() {
   const pathname = usePathname();
   const [scrolled, setScrolled] = useState(false);
   const [drawer, setDrawer] = useState(false);
+  // Marketing pages are cached for everyone, so the browser asks who is signed in. Before this,
+  // the header always said "Sign In", which looked like being signed out on Studio and checkout
+  // pages even though the session was fine.
+  const { data: session } = authClient.useSession();
+  const signedIn = Boolean(session?.user);
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 8);
     onScroll();
@@ -177,18 +183,29 @@ export function MarketingNav() {
           </ul>
         </nav>
         <div className="flex items-center gap-2">
-          <Link
-            href="/sign-in"
-            className="hidden h-10 items-center rounded-lg border border-primary/30 bg-white px-4 text-sm font-semibold text-primary hover:bg-cream sm:inline-flex"
-          >
-            Sign In
-          </Link>
-          <Link
-            href="/sign-up"
-            className="inline-flex h-10 items-center rounded-lg bg-primary px-4 text-sm font-semibold text-white hover:bg-primary-hover"
-          >
-            Get Started
-          </Link>
+          {signedIn ? (
+            <Link
+              href="/app"
+              className="inline-flex h-10 items-center rounded-lg bg-primary px-4 text-sm font-semibold text-white hover:bg-primary-hover"
+            >
+              Go to Dashboard
+            </Link>
+          ) : (
+            <>
+              <Link
+                href="/sign-in"
+                className="hidden h-10 items-center rounded-lg border border-primary/30 bg-white px-4 text-sm font-semibold text-primary hover:bg-cream sm:inline-flex"
+              >
+                Sign In
+              </Link>
+              <Link
+                href="/sign-up"
+                className="inline-flex h-10 items-center rounded-lg bg-primary px-4 text-sm font-semibold text-white hover:bg-primary-hover"
+              >
+                Get Started
+              </Link>
+            </>
+          )}
           <button
             type="button"
             className="inline-flex size-10 items-center justify-center rounded-lg text-primary hover:bg-cream lg:hidden"
@@ -245,20 +262,31 @@ export function MarketingNav() {
                     </li>
                   ))}
                 </ul>
-                <div className="mt-6 grid grid-cols-2 gap-3">
-                  <Link
-                    href="/sign-in"
-                    className="inline-flex h-12 items-center justify-center rounded-lg border border-white/40 font-semibold"
-                  >
-                    Sign In
-                  </Link>
-                  <Link
-                    href="/sign-up"
-                    className="inline-flex h-12 items-center justify-center rounded-lg bg-gold font-semibold text-primary-dark"
-                  >
-                    Get Started
-                  </Link>
-                </div>
+                {signedIn ? (
+                  <div className="mt-6">
+                    <Link
+                      href="/app"
+                      className="inline-flex h-12 w-full items-center justify-center rounded-lg bg-gold font-semibold text-primary-dark"
+                    >
+                      Go to Dashboard
+                    </Link>
+                  </div>
+                ) : (
+                  <div className="mt-6 grid grid-cols-2 gap-3">
+                    <Link
+                      href="/sign-in"
+                      className="inline-flex h-12 items-center justify-center rounded-lg border border-white/40 font-semibold"
+                    >
+                      Sign In
+                    </Link>
+                    <Link
+                      href="/sign-up"
+                      className="inline-flex h-12 items-center justify-center rounded-lg bg-gold font-semibold text-primary-dark"
+                    >
+                      Get Started
+                    </Link>
+                  </div>
+                )}
               </nav>
             </div>,
             document.body,

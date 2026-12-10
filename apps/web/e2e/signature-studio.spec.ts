@@ -6,6 +6,7 @@ import postgres from 'postgres';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { signUpWithWorkspace } from './auth';
 import { latestLinkFor } from './mail';
+import { fakeStripeJs } from './stripe-js-fake';
 
 // Signature Studio: design as a guest, sign up, pay through the local Stripe stand-in (signed
 // webhook), download the files, and check another account cannot reach them.
@@ -72,7 +73,8 @@ async function signUp(page: Page, name: string) {
 }
 
 test('design as a guest, sign up, pay $0.99 and download the files', async ({ page, browser }) => {
-  test.setTimeout(180_000);
+  test.setTimeout(240_000);
+  await fakeStripeJs(page);
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto('/signature-studio');
   await expect(page.getByRole('heading', { level: 1, name: 'Create Your Own Handwritten Signature' })).toBeVisible();
@@ -139,10 +141,17 @@ test('design as a guest, sign up, pay $0.99 and download the files', async ({ pa
   const blocked = await page.request.get(`/api/studio/download?d=${designId}&f=png&b=white&e=9999999999&s=${'0'.repeat(64)}`);
   expect(blocked.status()).toBe(403);
 
+  // Payment opens in a pop-up on the same page instead of leaving the site.
   await page.getByRole('button', { name: 'Pay $0.99 & Unlock' }).click();
-  await expect(page.getByText('Custom Handwritten Signature: 0.99 USD')).toBeVisible();
-  await page.getByRole('button', { name: 'Pay' }).click();
+  const payDialog = page.getByRole('dialog', { name: 'Pay $0.99 & Unlock' });
+  await expect(payDialog.getByText('Test card form (Stripe.js stand-in)')).toBeVisible();
+  expect(page.url()).toBe(designUrl);
+  await shot(page, '08b-payment-popup');
+  await payDialog.getByRole('button', { name: 'Pay with test card' }).click();
   await expect(page.getByRole('heading', { name: 'Your Custom Signature Is Ready' })).toBeVisible({ timeout: 20_000 });
+  // Still signed in: the header offers the dashboard, not "Sign In".
+  await expect(page.getByRole('banner').getByRole('link', { name: 'Go to Dashboard' })).toBeVisible();
+  await expect(page.getByRole('banner').getByRole('link', { name: 'Sign In' })).toHaveCount(0);
   await expect(page.getByText('Saved to Your Signature Library')).toBeVisible();
   await shot(page, '09-download-window');
 
@@ -203,6 +212,21 @@ test('design as a guest, sign up, pay $0.99 and download the files', async ({ pa
   await expect(page.getByRole('button', { name: 'Download — $0.99' })).toBeVisible();
   await shot(page, '11-app-menu');
 
+  // Inside the app: design, pay in the pop-up and download, all without leaving the page.
+  await page.getByLabel('Your name').fill('J. Lee');
+  await page.getByRole('button', { name: 'Download — $0.99' }).click();
+  const appPay = page.getByRole('dialog', { name: 'Pay $0.99 & Unlock' });
+  await appPay.getByRole('button', { name: 'Pay with test card' }).click();
+  const ready = page.getByRole('dialog', { name: 'Your Custom Signature Is Ready' });
+  await expect(ready).toBeVisible({ timeout: 20_000 });
+  await expect(appPay).toHaveCount(0);
+  await expect(page).toHaveURL(/\/app\/signature-studio$/);
+  await shot(page, '11b-app-ready');
+  const [appPng] = await Promise.all([page.waitForEvent('download'), ready.getByRole('button', { name: 'Download Transparent PNG' }).click()]);
+  expect(appPng.suggestedFilename()).toMatch(/\.png$/);
+  await ready.getByRole('button', { name: 'Close' }).click();
+  await expect(page.getByRole('heading', { name: 'Signature Studio', level: 1 })).toBeVisible();
+
   // Someone else cannot see the design or use a download link.
   const other = await browser.newContext();
   const p2 = await other.newPage();
@@ -247,8 +271,11 @@ test('design as a guest, sign up, pay $0.99 and download the files', async ({ pa
   await shot(page, '14-use-in-signing');
   await tools.getByRole('button', { name: 'Use This Signature' }).click();
   await expect(page.getByText('1 of 1 completed')).toBeVisible();
-  const [ev] = await sql`select data from signing_events where type = 'recipient.signature_adopted'
-      and data->>'studioDesignId' = ${designId} limit 1`;
+  // The buyer now owns two designs (one bought in the app above); either may be offered first.
+  const [ev] = await sql`select e.data from signing_events e
+      join signature_designs d on d.id::text = e.data->>'studioDesignId'
+      where e.type = 'recipient.signature_adopted'
+        and d.owner_user_id = (select owner_user_id from signature_designs where id = ${designId}) limit 1`;
   expect(ev).toBeTruthy();
 
   // The purchase is recorded once, with an entitlement and stored files.

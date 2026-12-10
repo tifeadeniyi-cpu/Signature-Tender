@@ -14,7 +14,7 @@ import {
 } from '@st/core';
 import { db } from '@/lib/db';
 import { stripe } from '@/lib/stripe';
-import { appUrl, paymentsAvailable } from '@/lib/billing';
+import { paymentsAvailable, returnUrl } from '@/lib/billing';
 import { requireWorkspace, requestMeta } from '@/lib/session';
 
 export type BillingActionState = { ok: boolean; message?: string } | null;
@@ -85,10 +85,10 @@ async function checkout(input: CheckoutInput, returnPath: string): Promise<Billi
                   metadata: { st_workspace_id: workspaceId, st_plan_code: plan.planCode ?? '' },
                 },
               }),
-          success_url: appUrl(
+          success_url: await returnUrl(
             `/app/billing/return?session_id={CHECKOUT_SESSION_ID}&back=${encodeURIComponent(back)}`,
           ),
-          cancel_url: appUrl(`${back}${back.includes('?') ? '&' : '?'}checkout=cancelled`),
+          cancel_url: await returnUrl(`${back}${back.includes('?') ? '&' : '?'}checkout=cancelled`),
         },
         { idempotencyKey: `checkout:${plan.paymentId}` },
       );
@@ -162,8 +162,8 @@ export async function saveCardAction(
       customer,
       metadata: { st_purpose: 'card_on_file', st_workspace_id: workspaceId },
       setup_intent_data: { metadata: { st_purpose: 'card_on_file', st_workspace_id: workspaceId } },
-      success_url: appUrl(`${back}${sep}card=saved`),
-      cancel_url: appUrl(`${back}${sep}card=cancelled`),
+      success_url: await returnUrl(`${back}${sep}card=saved`),
+      cancel_url: await returnUrl(`${back}${sep}card=cancelled`),
     });
     if (!session.url) throw new Error('Stripe did not return a checkout URL');
     url = session.url;
@@ -256,7 +256,7 @@ export async function openPortalAction(_prev: BillingActionState): Promise<Billi
       return { ok: false, message: 'There is nothing to manage yet. Make a purchase first.' };
     const portal = await stripe().billingPortal.sessions.create({
       customer: links.customerId,
-      return_url: appUrl('/app/billing'),
+      return_url: await returnUrl('/app/billing'),
     });
     url = portal.url;
   } catch (err) {
