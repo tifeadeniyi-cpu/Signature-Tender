@@ -18,6 +18,7 @@ import {
   STYLE_FAMILIES,
   emptyDesign,
   getDesign,
+  isComplimentaryUser,
   listLibrary,
   newElement,
   normalizeDesign,
@@ -92,6 +93,7 @@ export default async function SignatureStudioPage({ searchParams }: { searchPara
       if (row) resume = { id: row.status === 'draft' ? row.id : null, design: normalizeDesign(row.design) };
     }
   }
+  const complimentary = userId ? await isComplimentaryUser(db(), userId) : false;
   const saved: SavedDesign[] = userId
     ? (await listLibrary(db(), userId)).slice(0, 30).map((d) => ({ id: d.id, name: d.name, status: d.status, style: d.style, kind: d.kind, design: d.design }))
     : [];
@@ -202,7 +204,7 @@ export default async function SignatureStudioPage({ searchParams }: { searchPara
           </div>
           <div className="mt-8">
             {settings.freePreview || userId ? (
-              <StudioEditor settings={publicStudioSettings(settings)} signedIn={Boolean(userId)} saved={saved} resume={resume} />
+              <StudioEditor settings={publicStudioSettings(settings)} signedIn={Boolean(userId)} saved={saved} resume={resume} complimentary={complimentary} />
             ) : (
               <div className="rounded-2xl border border-border bg-white p-8 text-center">
                 <p className="text-lg text-heading">Sign in to use Signature Studio.</p>
