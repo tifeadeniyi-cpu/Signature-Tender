@@ -162,12 +162,10 @@ export function BuyCreditsModal({ offers, onClose }: { offers: OffersView; onClo
               checked={code === p.code}
               onChange={() => setCode(p.code)}
             />
-            {p.bestValue ? (
-              <span className="absolute right-3 top-3">
-                <Badge tone="success">Best value</Badge>
-              </span>
-            ) : null}
-            <span className="font-display text-xl text-heading">{p.credits} credits</span>
+            <span className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-display text-xl text-heading">{p.credits} credits</span>
+              {p.bestValue ? <Badge tone="success">Best value</Badge> : null}
+            </span>
             <span className="mt-1 font-display text-3xl text-heading">
               {money(p.amountCents, cur)}
             </span>
@@ -244,9 +242,9 @@ export function CreditIndicator() {
   if (!summary) return null;
   const value = summary.unlimited ? 'Unlimited' : String(summary.available);
   return (
-    <details ref={ref} className="relative">
+    <details ref={ref} className="relative shrink-0">
       <summary
-        className="flex h-10 cursor-pointer list-none items-center gap-2 rounded-lg border border-border bg-white px-3 text-sm hover:bg-primary-surface [&::-webkit-details-marker]:hidden"
+        className="flex h-10 cursor-pointer list-none items-center gap-1.5 rounded-lg border border-border bg-white px-2 text-sm sm:gap-2 sm:px-3 hover:bg-primary-surface [&::-webkit-details-marker]:hidden"
         aria-label={`Signing credits: ${value}. Show details`}
       >
         <Coins className="size-4 text-gold" aria-hidden />

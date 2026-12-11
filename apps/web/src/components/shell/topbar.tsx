@@ -55,7 +55,7 @@ export function Topbar({
       >
         <Image {...BRAND_ASSETS.horizontalLight} alt="" className="h-9 w-auto" />
       </Link>
-      <form action="/app/search" role="search" className="ml-auto w-full max-w-md">
+      <form action="/app/search" role="search" className="ml-auto w-full min-w-0 max-w-md">
         <label htmlFor="global-search" className="sr-only">
           Search documents, contacts, templates and signatures
         </label>

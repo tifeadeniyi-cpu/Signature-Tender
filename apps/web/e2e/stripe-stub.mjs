@@ -61,7 +61,19 @@ const server = http.createServer(async (req, res) => {
       const s = {
         id,
         mode: p.get('mode'),
-        amount: Number(p.get('line_items[0][price_data][unit_amount]')),
+        // Every line item, as Stripe would total them (a request plus an added credit pack).
+        lines: [...p.keys()]
+          .filter((k) => /^line_items\[\d+\]\[price_data\]\[unit_amount\]$/.test(k))
+          .map((k) => {
+            const i = k.match(/\d+/)[0];
+            return {
+              name: p.get(`line_items[${i}][price_data][product_data][name]`),
+              amount: Number(p.get(k)),
+            };
+          }),
+        amount: [...p.entries()]
+          .filter(([k]) => /^line_items\[\d+\]\[price_data\]\[unit_amount\]$/.test(k))
+          .reduce((sum, [, v]) => sum + Number(v), 0),
         currency: p.get('line_items[0][price_data][currency]'),
         name: p.get('line_items[0][price_data][product_data][name]'),
         customer: p.get('customer'),
@@ -123,7 +135,8 @@ const server = http.createServer(async (req, res) => {
         res.writeHead(200, { 'content-type': 'text/html' });
         return res.end(`<!doctype html><title>Test checkout</title><main>
           <h1>Test checkout (local Stripe stand-in)</h1>
-          <p>${s.mode === 'setup' ? 'Save a card' : `${s.name}: ${(s.amount / 100).toFixed(2)} ${s.currency.toUpperCase()}`}</p>
+          <p>${s.mode === 'setup' ? 'Save a card' : `${s.name}: ${(s.lines[0]?.amount / 100).toFixed(2)} ${s.currency.toUpperCase()}`}</p>
+          ${s.lines.length > 1 ? `<ul>${s.lines.map((l) => `<li>${l.name}: ${(l.amount / 100).toFixed(2)}</li>`).join('')}</ul><p>Total: ${(s.amount / 100).toFixed(2)} ${s.currency.toUpperCase()}</p>` : ''}
           <form method="post"><button>Pay</button></form>
           <a href="${s.cancel}">Cancel</a></main>`);
       }

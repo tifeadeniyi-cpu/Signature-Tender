@@ -123,7 +123,7 @@ export default async function DocumentPage({
   const billing = needsPayment ? await getRequestBilling(db(), actor, r.id) : null;
   // Prices for the pay-per-request choice, from the same price list as checkout.
   const offers =
-    billing && !billing.selfSign && billing.canManage && r.status === 'awaiting_payment'
+    billing && !billing.selfSign && billing.canManage
       ? await getCreditOffers(db(), actor, r.workspaceId).catch(() => null)
       : null;
   // Sign it yourself: your own document waiting for your signature.

@@ -56,7 +56,7 @@ export function PaymentCard({
 
   // While Stripe confirms, check back every few seconds for up to two minutes.
   useEffect(() => {
-    if (status !== 'payment_processing') return;
+    if (status !== 'payment_processing' || cancelled) return;
     let n = 0;
     const t = setInterval(() => {
       n += 1;
@@ -64,15 +64,22 @@ export function PaymentCard({
       if (n >= 40) clearInterval(t);
     }, 3000);
     return () => clearInterval(t);
-  }, [status, router]);
+  }, [status, router, cancelled]);
 
   useEffect(() => {
     if (creditState?.ok) router.refresh();
   }, [creditState, router]);
 
   // Pay-per-request with nothing to cover it: offer the request alone, or with credits.
+  // After a cancelled checkout the request still shows as processing until Stripe expires that
+  // session, so the choice is offered again (an unexpected second payment is kept as credits).
   const choose =
-    status === 'awaiting_payment' && !selfSign && available === 0 && canPay && paymentsOn && offers;
+    (status === 'awaiting_payment' || cancelled) &&
+    !selfSign &&
+    available === 0 &&
+    canPay &&
+    paymentsOn &&
+    offers;
 
   return (
     <Card className="mb-6 border-warning">
