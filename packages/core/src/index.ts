@@ -36,3 +36,7 @@ export * from './signature-seals';
 export * from './connectors/index';
 export * from './referrals';
 export * from './security-prompt';
+export * from './currency';
+export * from './price-book';
+export * from './price-book-xlsx';
+export * from './pricing';

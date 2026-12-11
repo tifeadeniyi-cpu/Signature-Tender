@@ -12,6 +12,7 @@ import { AppError } from './errors';
 import { recordAudit } from './audit';
 import { getConfigValue } from './config';
 import { reverseReferralForPayment, type ReferralNotice } from './referrals';
+import { activeGlobalVersionId, planTermsFor } from './pricing';
 
 /**
  * Billing and credits (spec Part 3). One signing request costs one credit. Credits come from
@@ -277,22 +278,23 @@ export interface RequestPrice {
   /** `overage` is a subscriber's additional-request price; `single` is pay-as-you-go. */
   source: 'single' | 'overage';
   planCode: string;
+  /** The price version this amount comes from, recorded on the payment (null if unversioned). */
+  priceVersionId?: string | null;
 }
 
 /** What one more request costs this workspace at checkout, from the database prices. */
 export async function priceForOneRequest(tx: Tx, workspaceId: string): Promise<RequestPrice> {
   const acct = await accountRow(tx, workspaceId);
   if (subscribed(acct)) {
-    const [plan] = await tx
-      .select()
-      .from(schema.subscriptionPlans)
-      .where(eq(schema.subscriptionPlans.code, acct!.planCode));
-    if (plan?.overagePriceCents != null)
+    // The subscriber's saved plan terms, so a later price change never alters their overage.
+    const terms = await planTermsFor(tx, acct, acct!.planCode);
+    if (terms?.overageAmount != null)
       return {
-        amountCents: plan.overagePriceCents,
-        currency: plan.currency,
+        amountCents: terms.overageAmount,
+        currency: terms.currency,
         source: 'overage',
-        planCode: plan.code,
+        planCode: terms.planCode,
+        priceVersionId: terms.versionId,
       };
   }
   const [single] = await tx
@@ -305,6 +307,11 @@ export async function priceForOneRequest(tx: Tx, workspaceId: string): Promise<R
     currency: single.currency,
     source: 'single',
     planCode: 'payg',
+    priceVersionId: await activeGlobalVersionId(
+      tx,
+      'single_request',
+      single.currency.toUpperCase(),
+    ),
   };
 }
 
@@ -626,6 +633,7 @@ export async function beginCheckout(
         credits: price.credits,
         amountCents: price.amountCents,
         currency: price.currency,
+        priceVersionId: await activeGlobalVersionId(tx, price.code, price.currency.toUpperCase()),
         createdBy: actor.userId,
       };
     } else if (input.kind === 'request') {
@@ -676,6 +684,7 @@ export async function beginCheckout(
         currency: price.currency,
         requestId: req.id,
         dispatchAs: req.sentBy,
+        priceVersionId: self ? null : (price.priceVersionId ?? null),
         createdBy: actor.userId,
       };
     } else {
@@ -710,6 +719,11 @@ export async function beginCheckout(
         credits: 0,
         amountCents: p.monthlyPriceCents,
         currency: p.currency,
+        priceVersionId: await activeGlobalVersionId(
+          tx,
+          `plan:${p.code}:month`,
+          p.currency.toUpperCase(),
+        ),
         createdBy: actor.userId,
       };
     }
@@ -1129,6 +1143,19 @@ export async function applySubscription(db: Database, f: SubscriptionFacts) {
         )[0]
       : undefined;
     const ended = f.deleted || ['canceled', 'incomplete_expired', 'unpaid'].includes(f.status);
+    const nextPlan = ended ? 'payg' : (plan?.code ?? byCustomer?.planCode ?? 'payg');
+    // Save the plan terms this subscription runs on. They change only when the plan itself
+    // changes (an upgrade or downgrade), never because a plan's public price was updated.
+    const keepTerms =
+      !ended &&
+      byCustomer?.planPriceVersionId &&
+      byCustomer.planCode === nextPlan &&
+      byCustomer.stripeSubscriptionId === f.subscriptionId;
+    const planPriceVersionId = ended
+      ? null
+      : keepTerms
+        ? byCustomer!.planPriceVersionId
+        : ((await planTermsFor(tx, null, nextPlan))?.versionId ?? null);
     await tx
       .insert(schema.billingAccounts)
       .values({ workspaceId, stripeCustomerId: f.customerId })
@@ -1138,7 +1165,8 @@ export async function applySubscription(db: Database, f: SubscriptionFacts) {
       .set({
         stripeSubscriptionId: ended ? null : f.subscriptionId,
         subscriptionStatus: f.status,
-        planCode: ended ? 'payg' : (plan?.code ?? byCustomer?.planCode ?? 'payg'),
+        planCode: nextPlan,
+        planPriceVersionId,
         currentPeriodStart: ended ? null : f.currentPeriodStart,
         currentPeriodEnd: ended ? null : f.currentPeriodEnd,
         cancelAtPeriodEnd: ended ? false : f.cancelAtPeriodEnd,
@@ -1237,7 +1265,10 @@ export async function applyInvoice(db: Database, f: InvoiceFacts) {
       });
     }
 
-    if (!plan?.includedRequests || !f.periodEnd) return;
+    // Allowance comes from the subscriber's saved terms, not the plan's current public price.
+    const terms = plan ? await planTermsFor(tx, acct, plan.code) : null;
+    const included = terms?.includedRequests ?? null;
+    if (!plan || !included || !f.periodEnd) return;
     const periodEnd = f.periodEnd;
     const [already] = await tx
       .select({ id: schema.creditLedger.id })
@@ -1250,10 +1281,10 @@ export async function applyInvoice(db: Database, f: InvoiceFacts) {
         workspaceId,
         entryType: 'subscription_allowance',
         bucket: 'allowance',
-        delta: plan.includedRequests,
+        delta: included,
         key: `allowance:${f.invoiceId}`,
         periodEnd,
-        note: `${plan.name}: ${plan.includedRequests} requests for this billing period`,
+        note: `${plan.name}: ${included} requests for this billing period`,
       });
     } else if (f.billingReason === 'subscription_update') {
       // Upgrade mid-period: add the difference between the new plan and what this period granted.
@@ -1271,7 +1302,7 @@ export async function applyInvoice(db: Database, f: InvoiceFacts) {
         workspaceId,
         entryType: 'subscription_allowance',
         bucket: 'allowance',
-        delta: Math.max(0, plan.includedRequests - granted),
+        delta: Math.max(0, included - granted),
         key: `allowance:${f.invoiceId}`,
         periodEnd,
         note: `Upgraded to ${plan.name}: allowance topped up for this billing period`,
