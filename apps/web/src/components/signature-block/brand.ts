@@ -12,7 +12,7 @@ export const SIGNATURE_BRAND_STYLE = {
   '--color-primary-surface': '#eaeef5',
   '--color-rose-gold': '#d8af68',
   '--color-blush': '#f6f0e7',
-  '--color-ivory': '#fff9f2',
+  '--color-ivory': '#ffffff',
   '--color-slate-text': '#475569',
   '--color-heading': '#0d1b33',
   '--color-border': '#e7e1d6',
