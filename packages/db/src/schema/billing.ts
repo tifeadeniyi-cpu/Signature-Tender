@@ -45,6 +45,8 @@ export const billingAccounts = pgTable(
      * not the live plan row, so a later price change never alters an existing subscriber's terms
      * until an authorized migration moves them.
      */
+    /** The billing country the customer chose (ISO2). Prices are shown for it; checkout confirms it. */
+    billingCountry: text('billing_country'),
     planPriceVersionId: uuid('plan_price_version_id').references(() => priceVersions.id, {
       onDelete: 'restrict',
     }),

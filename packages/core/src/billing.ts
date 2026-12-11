@@ -1568,3 +1568,47 @@ export async function clearCardOnFile(db: Database, paymentMethodId: string) {
     return rows.length > 0;
   });
 }
+
+// ---------------------------------------------------------------------------------------------
+// Billing country (global pricing)
+
+/**
+ * Saves the workspace's chosen billing country. Prices are shown for it; checkout still confirms
+ * the country and Stripe collects the billing address. Changing it never changes an existing
+ * subscription's currency or price.
+ */
+export async function saveBillingCountry(
+  db: Database,
+  actor: ActorContext,
+  workspaceId: string,
+  countryCode: string | null,
+) {
+  if (!uuid.safeParse(workspaceId).success) throw new AppError('not_found', 'Workspace not found');
+  const code = countryCode === null ? null : countryCode.trim().toUpperCase();
+  if (code !== null && !/^[A-Z]{2}$/.test(code)) throw new AppError('invalid', 'Choose a country');
+  await withActor(db, actor, (tx) => requireBillingManager(tx, workspaceId));
+  await withBillingSystem(db, async (tx) => {
+    await tx
+      .insert(schema.billingAccounts)
+      .values({ workspaceId, billingCountry: code })
+      .onConflictDoUpdate({
+        target: schema.billingAccounts.workspaceId,
+        set: { billingCountry: code, updatedAt: new Date() },
+      });
+  });
+}
+
+export async function getBillingCountry(
+  db: Database,
+  actor: ActorContext,
+  workspaceId: string,
+): Promise<string | null> {
+  if (!uuid.safeParse(workspaceId).success) return null;
+  return withActor(db, actor, async (tx) => {
+    const [row] = await tx
+      .select({ c: schema.billingAccounts.billingCountry })
+      .from(schema.billingAccounts)
+      .where(eq(schema.billingAccounts.workspaceId, workspaceId));
+    return row?.c ?? null;
+  });
+}

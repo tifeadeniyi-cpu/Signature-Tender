@@ -146,3 +146,5 @@ ALTER TABLE "billing_accounts" ADD COLUMN IF NOT EXISTS "plan_price_version_id" 
 ALTER TABLE "payments" ADD COLUMN IF NOT EXISTS "price_version_id" uuid REFERENCES "price_versions"("id") ON DELETE restrict;
 --> statement-breakpoint
 ALTER TABLE "payments" ADD COLUMN IF NOT EXISTS "billing_country" text;
+--> statement-breakpoint
+ALTER TABLE "billing_accounts" ADD COLUMN IF NOT EXISTS "billing_country" text;

@@ -413,6 +413,12 @@ export const REBASELINE_US_DRAFTS = [
 
 export const PRICING_CONFIG = [
   {
+    key: 'pricing.adaptive_pricing',
+    value: { enabled: false },
+    description:
+      'Set to true only after staff confirm Stripe Adaptive Pricing is switched on for the account. Markets also need adaptive_pricing = yes.',
+  },
+  {
     key: 'pricing.approval',
     value: { twoPerson: false },
     description:
