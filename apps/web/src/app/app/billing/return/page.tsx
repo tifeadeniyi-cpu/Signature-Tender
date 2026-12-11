@@ -49,6 +49,8 @@ export default async function CheckoutReturn({
               If you were charged, it will appear in your payment history shortly.
             </p>
           </>
+        ) : paid && status.kind !== 'subscription' && !status.selfSign && status.credits > 1 ? (
+          <PurchaseSuccessful status={status} />
         ) : paid ? (
           <>
             <CircleCheck className="mx-auto size-10 text-success" aria-hidden />
@@ -86,10 +88,100 @@ export default async function CheckoutReturn({
             <AutoRefresh />
           </>
         )}
-        <Link href={backHref} className={buttonClass('primary', 'md', 'mt-6')}>
-          {status?.documentId ? 'Back to the document' : 'Back to billing'}
-        </Link>
+        {paid && status.kind !== 'subscription' && !status.selfSign && status.credits > 1 ? (
+          <div className="mt-6 flex flex-wrap justify-center gap-2">
+            {status.documentId ? (
+              <>
+                <Link href={backHref} className={buttonClass('primary')}>
+                  {status.requestStatus === 'sent' || status.requestStatus === 'in_progress'
+                    ? 'View sent document'
+                    : 'Continue sending document'}
+                </Link>
+                <Link href="/app/billing?tab=credits" className={buttonClass('secondary')}>
+                  View credits
+                </Link>
+                <Link href="/app/documents" className={buttonClass('secondary')}>
+                  Return to documents
+                </Link>
+              </>
+            ) : (
+              <>
+                <Link href="/app/documents/new" className={buttonClass('primary')}>
+                  Create document
+                </Link>
+                <Link href="/app/billing?tab=credits" className={buttonClass('secondary')}>
+                  View credits
+                </Link>
+              </>
+            )}
+          </div>
+        ) : (
+          <Link href={backHref} className={buttonClass('primary', 'md', 'mt-6')}>
+            {status?.documentId ? 'Back to the document' : 'Back to billing'}
+          </Link>
+        )}
       </Card>
     </div>
+  );
+}
+
+type Status = NonNullable<Awaited<ReturnType<typeof getCheckoutStatus>>>;
+
+/** "Purchase successful": what was bought, what this request used, and what is left. */
+function PurchaseSuccessful({ status }: { status: Status }) {
+  const packCredits = status.option === 'single_plus_pack' ? status.credits - 1 : status.credits;
+  const sent = status.requestStatus === 'sent' || status.requestStatus === 'in_progress';
+  const rows: [string, string][] = [
+    [
+      'Purchased',
+      status.option === 'single_plus_pack'
+        ? `1 signing request + ${packCredits} credits`
+        : `${packCredits} credits`,
+    ],
+    ['Credits added', String(status.credits)],
+    ...(status.documentId
+      ? ([['Used now', status.usedNow || sent ? '1 credit' : 'Not yet']] as [string, string][])
+      : []),
+    ...(status.purchasedBalance != null
+      ? ([['Remaining', `${status.purchasedBalance} credits`]] as [string, string][])
+      : []),
+    ['Total paid', formatMoney(status.amountCents, status.currency)],
+    ['Currency', status.currency.toUpperCase()],
+  ];
+  return (
+    <>
+      <CircleCheck className="mx-auto size-10 text-success" aria-hidden />
+      <h1 className="mt-3 font-display text-2xl">Purchase Successful</h1>
+      {status.documentId ? (
+        <p className="mt-2 text-sm">
+          {sent
+            ? 'Your document has been sent and your signers have been emailed.'
+            : 'Your payment is confirmed. We are sending your document now.'}
+        </p>
+      ) : null}
+      <dl className="mx-auto mt-4 grid max-w-sm grid-cols-2 gap-x-6 gap-y-2 text-left text-sm">
+        {rows.map(([k, v]) => (
+          <div key={k} className="contents">
+            <dt>{k}</dt>
+            <dd className="text-right font-semibold text-heading">{v}</dd>
+          </div>
+        ))}
+      </dl>
+      {status.documentId && !sent ? <AutoRefresh /> : null}
+      {status.receiptUrl ? (
+        <p className="mt-3 text-sm">
+          <a
+            href={status.receiptUrl}
+            className="font-semibold text-primary underline"
+            rel="noopener noreferrer"
+            target="_blank"
+          >
+            View receipt
+          </a>
+        </p>
+      ) : (
+        <p className="mt-3 text-xs">Stripe emails your receipt. It also appears in Billing.</p>
+      )}
+    </>
   );
 }

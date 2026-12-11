@@ -51,26 +51,31 @@ async function checkout(input: CheckoutInput, returnPath: string): Promise<Billi
         customer = c.id;
         await linkStripeCustomer(db(), actor, workspaceId, customer);
       }
-      const meta = { st_payment_id: plan.paymentId, st_workspace_id: workspaceId };
+      // Codes only: no document title, signer or content ever goes to Stripe.
+      const meta: Record<string, string> = {
+        st_payment_id: plan.paymentId,
+        st_workspace_id: workspaceId,
+        ...(plan.option ? { st_option: plan.option } : {}),
+        ...(plan.packCode ? { st_pack: plan.packCode } : {}),
+      };
       const back = plan.documentId ? `/app/documents/${plan.documentId}` : returnPath;
       const session = await stripe().checkout.sessions.create(
         {
           mode: plan.mode,
           ...(customer ? { customer } : { customer_email: plan.customerEmail || undefined }),
           client_reference_id: plan.paymentId,
-          line_items: [
-            {
-              quantity: 1,
-              price_data: {
-                currency: plan.lineItem.currency.toLowerCase(),
-                unit_amount: plan.lineItem.amountCents,
-                product_data: { name: plan.lineItem.name, description: plan.lineItem.description },
-                ...(plan.mode === 'subscription'
-                  ? { recurring: { interval: 'month' as const } }
-                  : {}),
-              },
+          // One checkout, one line per item (a request and an added pack both show on the receipt).
+          line_items: plan.lineItems.map((item) => ({
+            quantity: 1,
+            price_data: {
+              currency: item.currency.toLowerCase(),
+              unit_amount: item.amountCents,
+              product_data: { name: item.name, description: item.description },
+              ...(plan.mode === 'subscription'
+                ? { recurring: { interval: 'month' as const } }
+                : {}),
             },
-          ],
+          })),
           metadata: meta,
           ...(plan.mode === 'payment'
             ? {
@@ -112,11 +117,44 @@ async function checkout(input: CheckoutInput, returnPath: string): Promise<Billi
   redirect(url);
 }
 
+/** Only our own in-app pages can be a return address. */
+function safeBack(path: string | undefined, fallback: string) {
+  return path && path.startsWith('/app/') && !path.startsWith('//') && !path.includes('\\')
+    ? path.slice(0, 300)
+    : fallback;
+}
+
 export async function buyCreditsAction(
   priceCode: string,
   _prev: BillingActionState,
 ): Promise<BillingActionState> {
   return checkout({ kind: 'credits', priceCode }, '/app/billing?tab=credits');
+}
+
+/**
+ * The Buy Signing Credits modal. Returns to the page it was opened from, so nothing on that page
+ * is lost; only the pack code comes from the browser, never a price or a credit count.
+ */
+export async function buyCreditsFromAction(
+  priceCode: string,
+  returnPath: string,
+): Promise<BillingActionState> {
+  return checkout({ kind: 'credits', priceCode }, safeBack(returnPath, '/app/billing?tab=credits'));
+}
+
+/**
+ * "Ready to send your document?": pay for this request, buy a pack that also pays for it, or pay
+ * for it and add a pack, all in one checkout. The server prices every option.
+ */
+export async function payForRequestWithAction(
+  requestId: string,
+  option: 'single' | 'pack' | 'single_plus_pack',
+  packCode: string | null,
+): Promise<BillingActionState> {
+  return checkout(
+    { kind: 'request', requestId, option, packCode: packCode ?? undefined },
+    '/app/documents',
+  );
 }
 
 export async function subscribeAction(

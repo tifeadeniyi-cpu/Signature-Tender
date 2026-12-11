@@ -20,6 +20,7 @@ import { Alert, Badge } from '@/components/ui/feedback';
 import { cn } from '@/lib/cn';
 import { ActionButton } from './billing-buttons';
 import { buyCreditsAction, changePlanAction, openPortalAction, subscribeAction } from './actions';
+import { BuyCreditsButton } from '@/components/billing/credits';
 
 export const metadata = { title: 'Billing & Credits' };
 
@@ -113,9 +114,12 @@ export default async function BillingPage({
         description="Manage credits, plans, payments and invoices."
         icon={<CreditCard className="size-8" />}
         actions={
-          o.canManage && o.account?.hasCustomer && paymentsOn ? (
-            <ActionButton action={openPortalAction} label="Manage billing" variant="secondary" />
-          ) : null
+          <>
+            <BuyCreditsButton variant="gold" size="lg" />
+            {o.canManage && o.account?.hasCustomer && paymentsOn ? (
+              <ActionButton action={openPortalAction} label="Manage billing" variant="secondary" />
+            ) : null}
+          </>
         }
       />
       {notice ? (

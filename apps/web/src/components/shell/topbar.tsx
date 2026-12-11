@@ -18,6 +18,7 @@ import { MobileNavigationDrawer, type SidebarCta } from './sidebar';
 import type { NavItem } from './nav';
 import { BRAND_ASSETS } from '@/lib/brand-assets';
 import { switchWorkspace, signOut } from './actions';
+import { CreditIndicator } from '@/components/billing/credits';
 
 function initials(name: string) {
   return name
@@ -54,7 +55,7 @@ export function Topbar({
       >
         <Image {...BRAND_ASSETS.horizontalLight} alt="" className="h-9 w-auto" />
       </Link>
-      <form action="/app/search" role="search" className="ml-auto w-full max-w-md">
+      <form action="/app/search" role="search" className="ml-auto w-full min-w-0 max-w-md">
         <label htmlFor="global-search" className="sr-only">
           Search documents, contacts, templates and signatures
         </label>
@@ -73,6 +74,7 @@ export function Topbar({
           />
         </div>
       </form>
+      <CreditIndicator />
       <a
         href={`mailto:${supportEmail}`}
         className="flex size-10 items-center justify-center rounded-lg text-primary hover:bg-primary-surface"
