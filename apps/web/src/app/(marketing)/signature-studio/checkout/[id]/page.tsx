@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
 import { formatMoney } from '@st/core';
-import { getDesign, normalizeDesign, styleLabel } from '@st/core/studio/server';
+import { getDesign, isComplimentaryUser, normalizeDesign, styleLabel } from '@st/core/studio/server';
 import { Alert } from '@/components/ui/feedback';
 import { paymentsAvailable } from '@/lib/billing';
 import { db } from '@/lib/db';
@@ -27,9 +27,11 @@ export default async function CheckoutPage({
   if (row.status === 'purchased') redirect(`/signature-studio/design/${id}`);
   const settings = await studioSettings();
   const design = normalizeDesign(row.design);
-  const price = formatMoney(settings.priceCents, settings.currency);
+  // Complimentary accounts (the founder's) unlock designs for free; nothing goes to Stripe.
+  const free = await isComplimentaryUser(db(), session.user.id);
+  const price = formatMoney(free ? 0 : settings.priceCents, settings.currency);
   const svg = await designSvg(design, { width: 640 });
-  const canPay = settings.purchasesEnabled && (await paymentsAvailable());
+  const canPay = settings.purchasesEnabled && (free || (await paymentsAvailable()));
   const cancelled = (await searchParams).checkout === 'cancelled';
   return (
     <div className="bg-cream/60">
@@ -76,7 +78,7 @@ export default async function CheckoutPage({
             </div>
           </dl>
           <ul className="mt-4 space-y-1 text-xs text-slate-text">
-            <li>One-time payment. No subscription.</li>
+            <li>{free ? 'Free on your account. No payment needed.' : 'One-time payment. No subscription.'}</li>
             <li>Transparent PNG{design.upload ? '' : ', SVG'} and JPEG, with repeat downloads.</li>
             <li>Saved to your signature library.</li>
           </ul>
@@ -87,7 +89,7 @@ export default async function CheckoutPage({
               </Alert>
             ) : null}
             {canPay ? (
-              <PayButton designId={id} label={`Pay ${price} & Unlock`} price={price} />
+              <PayButton designId={id} label={free ? 'Unlock free' : `Pay ${price} & Unlock`} price={price} />
             ) : (
               <Alert tone="warning">Purchases are not available right now. Your design is saved in your library.</Alert>
             )}

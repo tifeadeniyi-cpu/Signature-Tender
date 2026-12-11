@@ -1,6 +1,7 @@
 'use client';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { loadStripe, type StripeEmbeddedCheckout } from '@stripe/stripe-js';
 import { CheckCircle2, FileSignature, Library, Lock, X } from 'lucide-react';
 import { ButtonLink } from '@/components/ui/button';
@@ -23,8 +24,13 @@ export interface PaidDesign {
  * Starts a Signature Studio payment. With the pop-up available it returns the payment for
  * StudioPaymentDialog; otherwise it sends the browser to Stripe's hosted page (the old flow).
  */
-export function useStudioPayment() {
+export function useStudioPayment(onFree?: (paid: PaidDesign) => void) {
   const [payment, setPayment] = useState<PopupPayment | null>(null);
+  const router = useRouter();
+  const onFreeRef = useRef(onFree);
+  useEffect(() => {
+    onFreeRef.current = onFree;
+  }, [onFree]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const start = useCallback(async (designId: string) => {
@@ -40,9 +46,17 @@ export function useStudioPayment() {
       window.location.assign(r.payment.url);
       return;
     }
+    if (r.payment.mode === 'free') {
+      // Complimentary account: already unlocked, nothing to pay.
+      const paid = { designId: r.payment.designId, formats: r.payment.formats };
+      setBusy(false);
+      if (onFreeRef.current) onFreeRef.current(paid);
+      else router.push(`/signature-studio/design/${paid.designId}?new=1`);
+      return;
+    }
     setBusy(false);
     setPayment(r.payment);
-  }, []);
+  }, [router]);
   return { start, busy, error, payment, close: useCallback(() => setPayment(null), []) };
 }
 

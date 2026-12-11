@@ -13,7 +13,10 @@ import {
   attachStudioCheckout,
   applyStudioCheckoutCompleted,
   applyStudioCheckoutClosed,
+  applyStudioComplimentary,
   applyStudioReversal,
+  COMPLIMENTARY_USERS_KEY,
+  isComplimentaryUser,
   canonicalJson,
   claimGuestDrafts,
   deleteDesign,
@@ -185,6 +188,43 @@ describe('purchases', () => {
     });
     expect(pending.action).toBe('none');
     await expect(readStudioAsset(db, deps, alice, id, 'png', settings)).rejects.toThrow(/Buy this design/);
+  });
+
+  it('unlocks designs free for a complimentary account, with no revenue, and only for that account', async () => {
+    const vip = await makeUser('studio_vip');
+    await owner.db.execute(sql`insert into app_config (key, value, description)
+      values (${COMPLIMENTARY_USERS_KEY}, jsonb_build_array(${vip}::text), 'test')
+      on conflict (key) do update set value = excluded.value`);
+    try {
+      expect(await isComplimentaryUser(db, vip)).toBe(true);
+      expect(await isComplimentaryUser(db, bob)).toBe(false);
+      const { id } = await saveDraft(db, { userId: vip }, { design: typed() }, settings);
+      const plan = await beginStudioCheckout(db, vip, id, settings);
+      expect(plan.complimentary).toBe(true);
+      expect(plan.amountCents).toBe(0);
+      // Someone else cannot use the complimentary purchase.
+      await expect(applyStudioComplimentary(db, bob, plan.purchaseId)).rejects.toThrow(/not found/i);
+      const done = await applyStudioComplimentary(db, vip, plan.purchaseId);
+      expect(done.designId).toBe(id);
+      // Calling again is harmless.
+      await applyStudioComplimentary(db, vip, plan.purchaseId);
+      const [p] = await owner.db.select().from(schema.signaturePurchases).where(eq(schema.signaturePurchases.id, plan.purchaseId));
+      expect(p).toMatchObject({ paymentStatus: 'paid', paymentProvider: 'complimentary', amountCents: 0, stripeCheckoutSessionId: null });
+      expect((await readStudioAsset(db, deps, vip, id, 'png', settings)).contentType).toBe('image/png');
+
+      // A normal account still pays, and cannot unlock its purchase for free.
+      const { id: bobDesign } = await saveDraft(db, { userId: bob }, { design: typed() }, settings);
+      const bobPlan = await beginStudioCheckout(db, bob, bobDesign, settings);
+      expect(bobPlan).toMatchObject({ complimentary: false, amountCents: 99 });
+      await expect(applyStudioComplimentary(db, bob, bobPlan.purchaseId)).rejects.toThrow(/paid for/);
+
+      // Taking the account off the list turns payment back on for new designs.
+      await owner.db.execute(sql`update app_config set value = '[]'::jsonb where key = ${COMPLIMENTARY_USERS_KEY}`);
+      const { id: later } = await saveDraft(db, { userId: vip }, { design: typed() }, settings);
+      expect((await beginStudioCheckout(db, vip, later, settings)).amountCents).toBe(99);
+    } finally {
+      await owner.db.execute(sql`delete from app_config where key = ${COMPLIMENTARY_USERS_KEY}`);
+    }
   });
 
   it('refuses to unlock when the paid amount does not match', async () => {
