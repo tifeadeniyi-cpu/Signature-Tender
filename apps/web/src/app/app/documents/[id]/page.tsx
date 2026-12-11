@@ -13,6 +13,7 @@ import {
   formatMoney,
   getDocumentRecord,
   isSelfSignRecipients,
+  getCreditOffers,
 } from '@st/core';
 import { cn } from '@/lib/cn';
 import { ArchiveButton } from '@/components/documents/library-buttons';
@@ -120,6 +121,11 @@ export default async function DocumentPage({
   const open = !['completed', 'declined', 'expired', 'cancelled'].includes(r.status);
   const needsPayment = r.status === 'awaiting_payment' || r.status === 'payment_processing';
   const billing = needsPayment ? await getRequestBilling(db(), actor, r.id) : null;
+  // Prices for the pay-per-request choice, from the same price list as checkout.
+  const offers =
+    billing && !billing.selfSign && billing.canManage && r.status === 'awaiting_payment'
+      ? await getCreditOffers(db(), actor, r.workspaceId).catch(() => null)
+      : null;
   // Sign it yourself: your own document waiting for your signature.
   const selfSign = r.sentBy === user.id && isSelfSignRecipients(recipients, user.email);
   const awaitingMe =
@@ -226,6 +232,23 @@ export default async function DocumentPage({
           liveOn={liveOn}
           cancelled={checkout === 'cancelled'}
           selfSign={billing.selfSign}
+          offers={
+            offers
+              ? {
+                  currency: offers.currency,
+                  request: {
+                    amountCents: offers.request.amountCents,
+                    currency: offers.request.currency,
+                    source: offers.request.source,
+                  },
+                  packs: offers.packs,
+                }
+              : null
+          }
+          signers={recipients.filter((x) => x.role !== 'cc' && x.role !== 'viewer').length}
+          purchased={billing.balances?.purchased ?? 0}
+          allowance={billing.balances?.allowance ?? 0}
+          subscribed={billing.price?.source === 'overage'}
         />
       ) : null}
       {r.status === 'finalization_failed' ? (

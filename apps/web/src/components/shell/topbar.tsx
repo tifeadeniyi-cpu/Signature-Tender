@@ -18,6 +18,7 @@ import { MobileNavigationDrawer, type SidebarCta } from './sidebar';
 import type { NavItem } from './nav';
 import { BRAND_ASSETS } from '@/lib/brand-assets';
 import { switchWorkspace, signOut } from './actions';
+import { CreditIndicator } from '@/components/billing/credits';
 
 function initials(name: string) {
   return name
@@ -73,6 +74,7 @@ export function Topbar({
           />
         </div>
       </form>
+      <CreditIndicator />
       <a
         href={`mailto:${supportEmail}`}
         className="flex size-10 items-center justify-center rounded-lg text-primary hover:bg-primary-surface"

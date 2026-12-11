@@ -46,6 +46,7 @@ import { cn } from '@/lib/cn';
 import { designSvg, studioSettings } from '@/lib/studio';
 import { libraryItems } from '@/lib/studio-library';
 import { ReferralDashboardCard } from '@/components/referrals/dashboard-card';
+import { CreditBalanceWidget } from '@/components/billing/credits';
 
 export const dynamic = 'force-dynamic';
 export const metadata = { title: 'Dashboard' };
@@ -93,6 +94,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
         </div>
         {canDocs ? <RangePicker range={range} /> : null}
       </header>
+      <CreditBalanceWidget />
 
       {welcome && welcome.workspaceId === ws ? (
         <section
