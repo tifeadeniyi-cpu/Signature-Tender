@@ -65,6 +65,8 @@ beforeAll(async () => {
   });
 });
 afterAll(async () => {
+  // Hide the test-only plan so later suites (and the website tests) never list it.
+  await owner_.db.execute(sql`update subscription_plans set active = false where code = ${PLAN}`);
   await owner_.db.execute(sql`update app_config set value = '{"twoPerson": false}'::jsonb
     where key = 'pricing.approval'`);
   await close();
