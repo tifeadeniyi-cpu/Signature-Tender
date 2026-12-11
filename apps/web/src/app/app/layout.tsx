@@ -19,6 +19,7 @@ import { db } from '@/lib/db';
 import { env } from '@/lib/env';
 import { studioSettings } from '@/lib/studio';
 import { NO_INDEX } from '@/lib/seo';
+import { toolFlags } from '@/lib/document-tools';
 
 export const dynamic = 'force-dynamic';
 export const metadata = { robots: NO_INDEX };
@@ -41,7 +42,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const referralsOn = await getReferralProgram(db())
     .then((p) => p.live)
     .catch(() => false);
-  const nav = visibleNav(ctx.membership.permissions, studioOn, referralsOn);
+  const toolsOn = await toolFlags()
+    .then((f) => Boolean(f.document_tools_enabled))
+    .catch(() => false);
+  const nav = visibleNav(ctx.membership.permissions, studioOn, referralsOn, undefined, toolsOn);
   // Offer Signature Studio only to people who have not bought a design yet.
   const owns = studioOn
     ? (await listLibrary(db(), ctx.user.id).catch(() => [])).some((d) => d.access === 'active')

@@ -253,6 +253,13 @@
       "when": 1794719516123,
       "tag": "0036_security_prompt",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1797015266686,
+      "tag": "0039_document_tools",
+      "breakpoints": true
     }
   ]
 }

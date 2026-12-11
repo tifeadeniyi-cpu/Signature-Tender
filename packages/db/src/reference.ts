@@ -229,6 +229,63 @@ export const FEATURE_FLAGS = [
       'Integrations marketplace connections that use OAuth (Google Drive, HubSpot, ...). A connector also needs its provider app credentials configured before it can connect.',
     enabled: true,
   },
+  // Document Tools (staging only). "enabled" with a staging allow-list keeps them off in
+  // production even if this code ships there. Tools that are not built yet stay disabled.
+  {
+    key: 'document_tools_enabled',
+    description:
+      'Document Tools module (menu item, pages and APIs). Staging only until the founder approves a release.',
+    enabled: true,
+    environments: ['development', 'test', 'staging'],
+  },
+  {
+    key: 'pdf_organizer_enabled',
+    description: 'Merge, split, reorder, rotate, delete and extract pages.',
+    enabled: true,
+    environments: ['development', 'test', 'staging'],
+  },
+  {
+    key: 'pdf_compression_enabled',
+    description: 'Compress PDF (rebuilds the file and re-encodes large JPEG images).',
+    enabled: true,
+    environments: ['development', 'test', 'staging'],
+  },
+  {
+    key: 'pdf_editor_enabled',
+    description:
+      'PDF editor: text, images, annotations, watermarks, page numbers, form filling. Not built yet.',
+    enabled: false,
+  },
+  {
+    key: 'pdf_conversion_enabled',
+    description: 'Conversions to and from PDF. Not built yet.',
+    enabled: false,
+  },
+  {
+    key: 'pdf_ocr_enabled',
+    description: 'OCR for scanned PDFs. Needs a processing provider; not built yet.',
+    enabled: false,
+  },
+  {
+    key: 'pdf_redaction_enabled',
+    description: 'True content-level redaction. Not built yet.',
+    enabled: false,
+  },
+  {
+    key: 'ai_document_tools_enabled',
+    description: 'AI summaries and extraction. Needs approved provider limits; not built yet.',
+    enabled: false,
+  },
+  {
+    key: 'universal_document_credits_enabled',
+    description: 'Universal Document Credits, separate from signing credits. Not built yet.',
+    enabled: false,
+  },
+  {
+    key: 'document_tools_checkout_enabled',
+    description: 'Buying Document Credits with Stripe (test mode on staging). Not built yet.',
+    enabled: false,
+  },
 ] as const;
 
 export const APP_CONFIG = [
@@ -238,6 +295,12 @@ export const APP_CONFIG = [
     description: 'Maximum signers included in one signing request',
   },
   { key: 'limits.max_upload_mb', value: 25, description: 'Maximum PDF upload size in megabytes' },
+  {
+    key: 'document_tools.limits',
+    value: { maxFiles: 20, maxTotalMb: 60, maxPages: 500, retentionHours: 24 },
+    description:
+      'Document Tools: files per session, total size, total pages, and hours working files are kept',
+  },
   { key: 'limits.max_pages', value: 200, description: 'Maximum pages in an uploaded PDF' },
   {
     key: 'legal.esign_disclosure',

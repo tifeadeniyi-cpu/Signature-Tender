@@ -11,6 +11,7 @@ import {
   Puzzle,
   BookOpen,
   Settings,
+  Wrench,
   type LucideIcon,
 } from 'lucide-react';
 
@@ -29,6 +30,7 @@ export interface NavChild {
 export const NAV_ICONS = {
   home: House,
   documents: FileText,
+  tools: Wrench,
   studio: Signature,
   templates: Layers,
   contacts: Contact,
@@ -52,6 +54,8 @@ export interface NavItem {
   studio?: boolean;
   /** Shown only while the referral program is running. */
   referrals?: boolean;
+  /** Shown only while Document Tools are switched on (staging). */
+  tools?: boolean;
   children?: NavChild[];
 }
 
@@ -73,6 +77,19 @@ export const NAV_ITEMS: NavItem[] = [
       { label: 'In Progress', href: '/app/documents?tab=in_progress' },
       { label: 'Completed', href: '/app/documents?tab=completed' },
       { label: 'Archived', href: '/app/documents?tab=archived' },
+    ],
+  },
+  {
+    href: '/app/tools',
+    label: 'Document Tools',
+    icon: 'tools',
+    tools: true,
+    anyOf: ['documents.create'],
+    children: [
+      { label: 'All Tools', href: '/app/tools' },
+      { label: 'Organize PDF', href: '/app/tools?tab=organize' },
+      { label: 'Compress PDF', href: '/app/tools?tab=compress' },
+      { label: 'Recent Activity', href: '/app/tools/activity' },
     ],
   },
   {
@@ -127,11 +144,16 @@ export function visibleNav(
   studioEnabled = false,
   referralsEnabled = false,
   items = NAV_ITEMS,
+  toolsEnabled = false,
 ): NavItem[] {
   const can = (anyOf?: string[]) => !anyOf || anyOf.some((p) => permissions.includes(p));
   return items
     .filter(
-      (i) => (!i.studio || studioEnabled) && (!i.referrals || referralsEnabled) && can(i.anyOf),
+      (i) =>
+        (!i.studio || studioEnabled) &&
+        (!i.referrals || referralsEnabled) &&
+        (!i.tools || toolsEnabled) &&
+        can(i.anyOf),
     )
     .map((i) => (i.children ? { ...i, children: i.children.filter((c) => can(c.anyOf)) } : i));
 }
@@ -141,7 +163,11 @@ export function isActive(pathname: string, href: string): boolean {
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 
-const DEFAULT_TAB: Record<string, string> = { '/app/documents': 'all', '/app/billing': 'overview' };
+const DEFAULT_TAB: Record<string, string> = {
+  '/app/documents': 'all',
+  '/app/billing': 'overview',
+  '/app/tools': 'all',
+};
 
 /**
  * Whether a submenu link is the current page. Tab links match on the `tab` query value; the
