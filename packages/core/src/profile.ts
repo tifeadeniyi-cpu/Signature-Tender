@@ -80,3 +80,11 @@ export async function updateProfile(
     });
   });
 }
+
+/**
+ * Staging only (the caller checks APP_ENV): marks an account's email as verified so testers can
+ * use staging without reading email. Never called in production.
+ */
+export async function markEmailVerifiedForStaging(db: Database, userId: string) {
+  await db.update(schema.user).set({ emailVerified: true }).where(eq(schema.user.id, userId));
+}

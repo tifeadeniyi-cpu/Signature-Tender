@@ -6,7 +6,12 @@ import { twoFactor, haveIBeenPwned } from 'better-auth/plugins';
 import { passkey } from '@better-auth/passkey';
 import { expo } from '@better-auth/expo';
 import { schema } from '@st/db';
-import { attributeNewAccount, markReferralVerified, recordSignIn } from '@st/core';
+import {
+  attributeNewAccount,
+  markEmailVerifiedForStaging,
+  markReferralVerified,
+  recordSignIn,
+} from '@st/core';
 import { db } from './db';
 import { env } from './env';
 import { socialProvidersConfig } from './social-providers';
@@ -22,6 +27,9 @@ function build() {
   const e = env();
   const url = new URL(e.BETTER_AUTH_URL);
   const isProd = e.APP_ENV === 'production' || e.APP_ENV === 'staging';
+  // Staging only: new accounts are verified automatically so testers can sign up without
+  // reading email. Production (and development and test) always require a verified email.
+  const skipVerification = e.APP_ENV === 'staging';
   const socialProviders = socialProvidersConfig();
   return betterAuth({
     appName: 'Signature Tender',
@@ -42,7 +50,7 @@ function build() {
     }),
     emailAndPassword: {
       enabled: true,
-      requireEmailVerification: true,
+      requireEmailVerification: !skipVerification,
       minPasswordLength: 12,
       maxPasswordLength: 128,
       revokeSessionsOnPasswordReset: true,
@@ -59,7 +67,7 @@ function build() {
       },
     },
     emailVerification: {
-      sendOnSignUp: true,
+      sendOnSignUp: !skipVerification,
       autoSignInAfterVerification: true,
       expiresIn: 60 * 60 * 24,
       sendVerificationEmail: async ({ user, url: link }) => {
@@ -87,6 +95,10 @@ function build() {
         create: {
           // Each new session is one sign-in; after a few, the app suggests two-factor sign-in.
           after: async (session) => {
+            if (skipVerification) {
+              // Staging: accounts created before automatic verification can sign in too.
+              await markEmailVerifiedForStaging(db(), session.userId).catch(() => undefined);
+            }
             try {
               await recordSignIn(db(), session.userId);
             } catch (err) {
@@ -97,6 +109,8 @@ function build() {
       },
       user: {
         create: {
+          before: async (user) =>
+            skipVerification ? { data: { ...user, emailVerified: true } } : { data: user },
           // Records who referred a brand-new account (from the signed referral cookie). Existing
           // accounts never reach this hook, so they can never claim a new-customer reward.
           after: async (user, ctx) => {
