@@ -1,6 +1,7 @@
 import { and, eq, sql } from 'drizzle-orm';
 import { schema, type Database } from '@st/db';
 import { AppError } from './errors';
+import { resolveCheckoutPrice } from './pricing-engine-db';
 
 /**
  * Staff money actions for Transactions & Revenue: refunds, credit adjustments, subscription
@@ -493,13 +494,35 @@ export async function planSubscriptionAction(
       if (!to || to.isCustom || !to.monthlyPriceCents)
         throw new AppError('invalid', 'Choose a plan with a monthly price.');
       if (to.code === a.planCode) throw new AppError('conflict', 'The subscription is already on that plan.');
+      // Stripe can't change a subscription's currency: a local-currency subscription moves to the
+      // target plan's approved price in that same currency, or the change is refused.
+      let amountCents = to.monthlyPriceCents;
+      let currency = to.currency;
+      const [cur] = a.planPriceVersionId
+        ? await tx
+            .select({ currency: schema.priceVersions.currency })
+            .from(schema.priceVersions)
+            .where(eq(schema.priceVersions.id, a.planPriceVersionId))
+        : [];
+      if (cur && cur.currency.toUpperCase() !== to.currency.toUpperCase()) {
+        const r = a.billingCountry
+          ? await resolveCheckoutPrice(tx, { productCode: `plan:${to.code}:month`, countryCode: a.billingCountry })
+          : null;
+        if (!r || r.currency !== cur.currency || !['country', 'regional'].includes(r.mode))
+          throw new AppError(
+            'conflict',
+            `The ${to.name} plan has no approved ${cur.currency} price yet, and Stripe can't change a subscription's currency.`,
+          );
+        amountCents = r.unitAmount;
+        currency = r.currency;
+      }
       return {
         ...base,
         plan: {
           code: to.code,
           name: to.name,
-          amountCents: to.monthlyPriceCents,
-          currency: to.currency,
+          amountCents,
+          currency,
           upgrade: to.monthlyPriceCents > (from?.monthlyPriceCents ?? 0),
         },
       };
