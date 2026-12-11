@@ -1,3 +1,5 @@
+import { appV2Enabled } from '@/lib/app-v2';
+import { LibraryV2 } from './_library/library-v2';
 import Link from 'next/link';
 import { cookies } from 'next/headers';
 import {
@@ -70,6 +72,7 @@ const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
 
 export default async function DocumentsPage({ searchParams }: { searchParams: Promise<Params> }) {
   const sp = await searchParams;
+  if (await appV2Enabled()) return <LibraryV2 ctx={await requireWorkspace()} sp={sp} />;
   const { user, membership } = await requireWorkspace();
   const canCreate = hasPermission(membership.permissions, 'documents.create');
   const { selected, view: viewParam, status, ...rest } = sp;

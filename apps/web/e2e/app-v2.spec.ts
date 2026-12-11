@@ -98,4 +98,83 @@ test.describe('redesigned dashboard (staging flag)', () => {
       timeout: 30_000,
     });
   });
+
+  test('documents library: upload, folders, star, search, grid, preview and trash', async ({
+    page,
+  }) => {
+    test.setTimeout(150_000);
+    await signUpWithWorkspace(page, 'Lena Library', 'Lena Studio');
+    await page.goto('/app/documents');
+    await expect(
+      page.getByRole('heading', { name: 'Your Document Library Is Empty' }),
+    ).toBeVisible();
+    for (const name of ['Sales Agreement', 'Vendor Contract']) {
+      await page
+        .locator('#library-upload')
+        .setInputFiles({ name: `${name}.pdf`, mimeType: 'application/pdf', buffer: await pdf(2) });
+      await expect(
+        page.getByRole('status').filter({ hasText: `Uploaded ${name}.pdf` }),
+      ).toBeVisible({ timeout: 20_000 });
+    }
+    await expect(page.getByRole('row', { name: /Vendor Contract/ })).toBeVisible();
+    // Preview shows the selected document.
+    await page.getByRole('row', { name: /Sales Agreement/ }).click();
+    const preview = page.getByRole('complementary', { name: 'Document preview' });
+    await expect(preview.getByRole('heading', { name: 'Sales Agreement' })).toBeVisible();
+    await expect(preview.getByRole('link', { name: /Send for eSignature/ })).toBeVisible();
+
+    // Folder: create, move, filter.
+    await page.getByRole('button', { name: 'Create folder' }).click();
+    await page.getByLabel('Folder name').fill('Contracts');
+    await page.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(page.getByRole('button', { name: /^Contracts/ })).toBeVisible();
+    await page.getByLabel('Select Vendor Contract').check();
+    await page
+      .getByRole('region', { name: 'Bulk actions' })
+      .getByRole('combobox')
+      .selectOption({ label: 'Contracts' });
+    await expect(page.getByText('Moved 1 to the folder.')).toBeVisible();
+    await page.getByRole('button', { name: /^Contracts/ }).click();
+    await expect(page.getByRole('row', { name: /Vendor Contract/ })).toBeVisible();
+    await expect(page.getByRole('row', { name: /Sales Agreement/ })).toHaveCount(0);
+
+    // Star and Starred view.
+    await page.getByRole('button', { name: /All Documents/ }).click();
+    await page.getByLabel('Select Sales Agreement').check();
+    await page
+      .getByRole('region', { name: 'Bulk actions' })
+      .getByRole('button', { name: 'Star', exact: true })
+      .click();
+    await expect(page.getByText('Starred 1.')).toBeVisible();
+    await page.getByRole('button', { name: /^Starred/ }).click();
+    await expect(page.getByRole('row', { name: /Sales Agreement/ })).toBeVisible();
+    await expect(page.getByRole('row', { name: /Vendor Contract/ })).toHaveCount(0);
+
+    // Search and grid view.
+    await page.getByRole('button', { name: /All Documents/ }).click();
+    await page.getByPlaceholder('Search documents...').fill('vendor');
+    await expect(page.getByRole('row', { name: /Sales Agreement/ })).toHaveCount(0);
+    await expect(page.getByRole('row', { name: /Vendor Contract/ })).toBeVisible();
+    await page.getByRole('button', { name: 'Grid view' }).click();
+    await expect(page.getByRole('button', { name: 'Grid view' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await page.getByRole('button', { name: 'List view' }).click();
+
+    // Trash a draft and restore it.
+    page.on('dialog', (d) => d.accept());
+    await page.getByLabel('Select Vendor Contract').check();
+    await page.getByRole('button', { name: 'Move to Trash' }).click();
+    await expect(page.getByText(/Moved 1 draft to Trash/)).toBeVisible();
+    await page.getByPlaceholder('Search documents...').fill('');
+    await page.getByRole('button', { name: /^Trash/ }).click();
+    await expect(page).toHaveURL(/nav=trash/);
+    await page.getByLabel('Select Vendor Contract').check();
+    await page
+      .getByRole('region', { name: 'Bulk actions' })
+      .getByRole('button', { name: 'Restore' })
+      .click();
+    await expect(page.getByText('Restored 1.')).toBeVisible();
+  });
 });

@@ -7,6 +7,8 @@ import {
   bigint,
   jsonb,
   index,
+  uniqueIndex,
+  boolean,
   check,
 } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
@@ -128,5 +130,50 @@ export const documentToolOperations = pgTable(
     index('document_tool_operations_tool_idx').on(t.tool, t.createdAt),
     check('document_tool_operations_status', sql`${t.status} in ('succeeded', 'failed')`),
     check('document_tool_operations_credits_nonneg', sql`${t.creditsCharged} >= 0`),
+  ],
+);
+
+/**
+ * Personal folders in the documents library. A folder belongs to one person in one workspace;
+ * placing a document in it changes nothing for other members.
+ */
+export const documentFolders = pgTable(
+  'document_folders',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    ownerUserId: text('owner_user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index('document_folders_owner_idx').on(t.workspaceId, t.ownerUserId),
+    check('document_folders_name_len', sql`char_length(${t.name}) between 1 and 80`),
+  ],
+);
+
+/** One person's view of a document: starred, folder, last opened. Never shared. */
+export const documentUserState = pgTable(
+  'document_user_state',
+  {
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    documentId: uuid('document_id')
+      .notNull()
+      .references(() => documents.id, { onDelete: 'cascade' }),
+    starred: boolean('starred').notNull().default(false),
+    folderId: uuid('folder_id').references(() => documentFolders.id, { onDelete: 'set null' }),
+    lastViewedAt: timestamp('last_viewed_at', { withTimezone: true }),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('document_user_state_pk').on(t.userId, t.documentId),
+    index('document_user_state_folder_idx').on(t.userId, t.folderId),
   ],
 );
