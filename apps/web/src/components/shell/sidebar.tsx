@@ -21,6 +21,7 @@ import {
   PenLine,
   Plus,
   Rocket,
+  Crown,
   X,
 } from 'lucide-react';
 import { cn } from '@/lib/cn';
@@ -42,6 +43,51 @@ export interface SidebarProps {
    * bought a design yet, otherwise the Create Document card. Null when there is nothing to offer.
    */
   cta: SidebarCta | null;
+  /** Redesigned shell: a plan card replaces the offer card. */
+  plan?: SidebarPlan | null;
+}
+
+export interface SidebarPlan {
+  title: string;
+  /** e.g. "Active". Omitted for pay-per-use accounts. */
+  status?: string;
+  body: string;
+  href: string;
+  action: string;
+}
+
+/** Plan / upgrade card at the bottom of the redesigned sidebar. Real account data only. */
+export function SidebarPlanCard({
+  plan,
+  onNavigate,
+}: {
+  plan: SidebarPlan;
+  onNavigate?: () => void;
+}) {
+  return (
+    <div className="rounded-2xl border border-white/15 bg-white/5 p-4">
+      <div className="flex items-center gap-2">
+        <Crown className="size-5 shrink-0 text-[#D8AF68]" aria-hidden />
+        <p className="font-semibold text-white">{plan.title}</p>
+        {plan.status ? (
+          <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">
+            {plan.status}
+          </span>
+        ) : null}
+      </div>
+      <p className="mt-2 text-xs text-white/75">{plan.body}</p>
+      <Link
+        href={plan.href}
+        onClick={onNavigate}
+        className={cn(
+          'mt-3 flex h-10 items-center justify-center rounded-lg bg-[#D8AF68] text-sm font-semibold text-[#0D1B33] hover:bg-[#F3DEB4]',
+          FOCUS,
+        )}
+      >
+        {plan.action}
+      </Link>
+    </div>
+  );
 }
 
 const FOCUS = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white';
@@ -616,7 +662,7 @@ function CollapsedCta({
 
 const BG = 'bg-[linear-gradient(160deg,#0D1B33_0%,#172D4D_55%,#0A1629_100%)]';
 
-export function AppSidebar({ items, initialCollapsed, cta }: SidebarProps) {
+export function AppSidebar({ items, initialCollapsed, cta, plan = null }: SidebarProps) {
   const [collapsed, setCollapsed] = useState(initialCollapsed);
   const toggleRef = useRef<HTMLButtonElement>(null);
   const tooltip = useTooltip();
@@ -671,7 +717,11 @@ export function AppSidebar({ items, initialCollapsed, cta }: SidebarProps) {
         <nav aria-label="Primary">
           <SidebarNavigation items={items} collapsed={collapsed} />
         </nav>
-        {cta ? (
+        {plan && !collapsed ? (
+          <div className="mt-auto pt-6">
+            <SidebarPlanCard plan={plan} />
+          </div>
+        ) : plan ? null : cta ? (
           collapsed ? (
             <CollapsedCta cta={cta} tooltip={tooltip} />
           ) : (
@@ -723,7 +773,11 @@ function useFocusTrap(ref: RefObject<HTMLElement | null>, active: boolean, onEsc
   }, [active, onEscape, ref]);
 }
 
-export function MobileNavigationDrawer({ items, cta }: Omit<SidebarProps, 'initialCollapsed'>) {
+export function MobileNavigationDrawer({
+  items,
+  cta,
+  plan = null,
+}: Omit<SidebarProps, 'initialCollapsed'>) {
   const [open, setOpen] = useState(false);
   const [shown, setShown] = useState(false);
   const panel = useRef<HTMLDivElement>(null);
@@ -804,7 +858,11 @@ export function MobileNavigationDrawer({ items, cta }: Omit<SidebarProps, 'initi
                   <nav aria-label="Primary">
                     <SidebarNavigation items={items} onNavigate={close} />
                   </nav>
-                  {cta ? (
+                  {plan ? (
+                    <div className="mt-auto pt-6">
+                      <SidebarPlanCard plan={plan} onNavigate={close} />
+                    </div>
+                  ) : cta ? (
                     <div className="mt-auto pt-6">
                       <SidebarGetStartedCard cta={cta} onNavigate={close} />
                     </div>

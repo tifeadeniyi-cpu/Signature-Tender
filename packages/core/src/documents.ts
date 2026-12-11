@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { createHash } from 'node:crypto';
 import { PDFDocument } from 'pdf-lib';
@@ -705,4 +705,43 @@ export async function readDocumentFile(
     }),
   );
   return { bytes, filename: data.file.originalFilename };
+}
+
+/** Size and page count of each document's latest file, for library lists. RLS-checked. */
+export async function documentFileInfo(
+  db: Database,
+  actor: ActorContext,
+  documentIds: string[],
+): Promise<Record<string, { sizeBytes: number; pageCount: number; filename: string }>> {
+  if (documentIds.length === 0) return {};
+  const rows = await withActor(db, actor, (tx) =>
+    tx
+      .select({
+        documentId: schema.documentFiles.documentId,
+        version: schema.documentFiles.version,
+        sizeBytes: schema.documentFiles.sizeBytes,
+        pageCount: schema.documentFiles.pageCount,
+        filename: schema.documentFiles.originalFilename,
+      })
+      .from(schema.documentFiles)
+      .where(
+        and(
+          inArray(schema.documentFiles.documentId, documentIds),
+          eq(schema.documentFiles.kind, 'original'),
+        ),
+      ),
+  );
+  const out: Record<string, { sizeBytes: number; pageCount: number; filename: string; v: number }> =
+    {};
+  for (const r of rows) {
+    const cur = out[r.documentId];
+    if (!cur || r.version > cur.v)
+      out[r.documentId] = {
+        sizeBytes: r.sizeBytes,
+        pageCount: r.pageCount,
+        filename: r.filename,
+        v: r.version,
+      };
+  }
+  return Object.fromEntries(Object.entries(out).map(([k, { v: _v, ...rest }]) => [k, rest]));
 }

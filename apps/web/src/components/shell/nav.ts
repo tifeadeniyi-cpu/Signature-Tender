@@ -12,6 +12,7 @@ import {
   BookOpen,
   Settings,
   Wrench,
+  PenLine,
   type LucideIcon,
 } from 'lucide-react';
 
@@ -31,6 +32,7 @@ export const NAV_ICONS = {
   home: House,
   documents: FileText,
   tools: Wrench,
+  sign: PenLine,
   studio: Signature,
   templates: Layers,
   contacts: Contact,
@@ -137,6 +139,41 @@ export const NAV_ITEMS: NavItem[] = [
     ],
   },
 ];
+
+/**
+ * Redesigned navigation (staging, flag app_v2_enabled). Reports, Integrations, API Docs and
+ * Refer & Earn stay reachable from All Products and the account menu.
+ */
+export function navItemsV2(toolChildren: NavChild[]): NavItem[] {
+  return [
+    { href: '/app', label: 'Home', icon: 'home' },
+    { href: '/app/documents', label: 'Documents', icon: 'documents', anyOf: VIEW_DOCS },
+    {
+      href: '/app/documents/new?self=1',
+      label: 'Sign Documents',
+      icon: 'sign',
+      anyOf: ['documents.create'],
+    },
+    {
+      href: '/app/tools',
+      label: 'Document Tools',
+      icon: 'tools',
+      tools: true,
+      anyOf: ['documents.create'],
+      children: [...toolChildren, { label: 'More Tools', href: '/app/tools' }],
+    },
+    { href: '/app/templates', label: 'Templates', icon: 'templates', anyOf: ['templates.view'] },
+    { href: '/app/contacts', label: 'Contacts', icon: 'contacts', anyOf: ['contacts.view'] },
+    { href: '/app/team', label: 'Team & Settings', icon: 'team' },
+    {
+      href: '/app/billing',
+      label: 'Billing & Credits',
+      icon: 'billing',
+      anyOf: ['billing.manage'],
+    },
+    { href: '/app/signature-studio', label: 'Signature Studio', icon: 'studio', studio: true },
+  ];
+}
 
 /** The menu this person may see. Never grants access: every page enforces its own checks. */
 export function visibleNav(

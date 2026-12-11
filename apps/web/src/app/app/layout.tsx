@@ -20,6 +20,15 @@ import { env } from '@/lib/env';
 import { studioSettings } from '@/lib/studio';
 import { NO_INDEX } from '@/lib/seo';
 import { toolFlags } from '@/lib/document-tools';
+import {
+  appV2Enabled,
+  productGroups,
+  sidebarPlan,
+  toolNavChildren,
+  documentStatus,
+} from '@/lib/app-v2';
+import { navItemsV2 } from '@/components/shell/nav';
+import { getBillingOverview, listDocuments } from '@st/core';
 
 export const dynamic = 'force-dynamic';
 export const metadata = { robots: NO_INDEX };
@@ -42,10 +51,16 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const referralsOn = await getReferralProgram(db())
     .then((p) => p.live)
     .catch(() => false);
-  const toolsOn = await toolFlags()
-    .then((f) => Boolean(f.document_tools_enabled))
-    .catch(() => false);
-  const nav = visibleNav(ctx.membership.permissions, studioOn, referralsOn, undefined, toolsOn);
+  const flags = await toolFlags().catch(() => ({}) as Record<string, boolean>);
+  const toolsOn = Boolean(flags.document_tools_enabled);
+  const v2On = await appV2Enabled();
+  const nav = visibleNav(
+    ctx.membership.permissions,
+    studioOn,
+    referralsOn,
+    v2On ? navItemsV2(toolNavChildren(flags)) : undefined,
+    toolsOn,
+  );
   // Offer Signature Studio only to people who have not bought a design yet.
   const owns = studioOn
     ? (await listLibrary(db(), ctx.user.id).catch(() => [])).some((d) => d.access === 'active')
@@ -69,12 +84,36 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   );
   const securityPrompt =
     !onSecurityPage && (await shouldShowSecurityPrompt(db(), ctx.user.id).catch(() => false));
+  // Redesigned shell (staging): plan card, All Products and recent activity. Each piece fails
+  // on its own without breaking the page.
+  let v2: Parameters<typeof Topbar>[0]['v2'] = null;
+  if (v2On) {
+    const canBill = hasPermission(ctx.membership.permissions, 'billing.manage');
+    const [overview, docs] = await Promise.all([
+      getBillingOverview(db(), { userId: ctx.user.id }, ctx.membership.workspace.id).catch(
+        () => null,
+      ),
+      listDocuments(db(), { userId: ctx.user.id }, ctx.membership.workspace.id).catch(() => []),
+    ]);
+    v2 = {
+      products: productGroups(ctx.membership, flags, studioOn),
+      plan: sidebarPlan(overview, canBill),
+      activity: docs.slice(0, 5).map((d) => ({
+        id: d.id,
+        title: d.title,
+        detail: documentStatus(d.status, d.requestStatus).label,
+        when: d.updatedAt.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
+        href: `/app/documents/${d.id}`,
+      })),
+    };
+  }
   return (
-    <div className="flex min-h-dvh">
+    <div className={`flex min-h-dvh ${v2On ? 'bg-white' : ''}`}>
       {securityPrompt ? <ProtectAccountPrompt /> : null}
       <AppSidebar
         items={nav}
         cta={cta}
+        plan={v2?.plan ?? null}
         initialCollapsed={jar.get(SIDEBAR_COOKIE)?.value === 'collapsed'}
       />
       <div className="flex min-w-0 flex-1 flex-col">
@@ -87,7 +126,14 @@ export default async function AppLayout({ children }: { children: React.ReactNod
             customer documents.
           </div>
         ) : null}
-        <Topbar ctx={ctx} supportEmail={supportEmail} nav={nav} cta={cta} staffLink={staffLink} />
+        <Topbar
+          ctx={ctx}
+          supportEmail={supportEmail}
+          nav={nav}
+          cta={cta}
+          staffLink={staffLink}
+          v2={v2}
+        />
         <main id="main" className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:py-8">
           {children}
         </main>

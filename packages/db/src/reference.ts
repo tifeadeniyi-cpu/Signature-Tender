@@ -251,6 +251,13 @@ export const FEATURE_FLAGS = [
     environments: ['development', 'test', 'staging'],
   },
   {
+    key: 'app_v2_enabled',
+    description:
+      'Redesigned app shell (sidebar, top bar with All Products), dashboard and documents library. Staging only until the founder approves.',
+    enabled: true,
+    environments: ['development', 'staging'],
+  },
+  {
     key: 'marketing_v2_enabled',
     description:
       'Redesigned public homepage, pricing page, header and footer. Staging only until the founder approves.',

@@ -855,3 +855,39 @@ export async function listToolActivity(
     savedDocumentId: r.savedDocumentId,
   }));
 }
+
+/** For documents saved from a tool, which tool made them (this person's sessions only). */
+export async function toolOriginsForDocuments(
+  db: Database,
+  actor: ActorContext,
+  documentIds: string[],
+): Promise<Record<string, string>> {
+  if (documentIds.length === 0) return {};
+  const rows = await withActor(db, actor, (tx) =>
+    tx
+      .select({
+        doc: schema.documentToolSessions.savedDocumentId,
+        tool: schema.documentToolSessions.tool,
+      })
+      .from(schema.documentToolSessions)
+      .where(inArray(schema.documentToolSessions.savedDocumentId, documentIds)),
+  );
+  return Object.fromEntries(rows.filter((r) => r.doc).map((r) => [r.doc!, r.tool]));
+}
+
+/** Whether this person has completed at least one tool run in the workspace. */
+export async function hasUsedDocumentTool(db: Database, actor: ActorContext, workspaceId: string) {
+  const [row] = await withActor(db, actor, (tx) =>
+    tx
+      .select({ n: sql<number>`count(*)::int` })
+      .from(schema.documentToolOperations)
+      .where(
+        and(
+          eq(schema.documentToolOperations.workspaceId, workspaceId),
+          eq(schema.documentToolOperations.createdBy, actor.userId),
+          eq(schema.documentToolOperations.status, 'succeeded'),
+        ),
+      ),
+  );
+  return (row?.n ?? 0) > 0;
+}

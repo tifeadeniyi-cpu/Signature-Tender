@@ -1,3 +1,5 @@
+import { appV2Enabled } from '@/lib/app-v2';
+import { DashboardV2 } from './_dashboard/dashboard-v2';
 import { Suspense, cache } from 'react';
 import Link from 'next/link';
 import {
@@ -64,6 +66,7 @@ const goldBtn =
 
 export default async function DashboardPage({ searchParams }: { searchParams: Promise<Params> }) {
   const sp = await searchParams;
+  if (await appV2Enabled()) return <DashboardV2 ctx={await requireWorkspace()} />;
   const { user, membership } = await requireWorkspace();
   const ws = membership.workspace.id;
   const p = membership.permissions;
