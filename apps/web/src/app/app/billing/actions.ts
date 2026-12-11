@@ -14,6 +14,7 @@ import {
 } from '@st/core';
 import { db } from '@/lib/db';
 import { getVisitorCountry } from '@/lib/market';
+import { updateSubscriptionPlan } from '@/lib/plan-change';
 import { stripe } from '@/lib/stripe';
 import { paymentsAvailable, returnUrl } from '@/lib/billing';
 import { requireWorkspace, requestMeta } from '@/lib/session';
@@ -205,32 +206,7 @@ export async function changePlanAction(
     throw err;
   }
   try {
-    const s = stripe();
-    const productId = `st_plan_${change.plan.code}`;
-    try {
-      await s.products.retrieve(productId);
-    } catch {
-      await s.products.create({ id: productId, name: `Signature Tender ${change.plan.name}` });
-    }
-    const sub = await s.subscriptions.retrieve(change.subscriptionId);
-    const item = sub.items.data[0];
-    if (!item) throw new Error('Subscription has no items');
-    await s.subscriptions.update(change.subscriptionId, {
-      items: [
-        {
-          id: item.id,
-          price_data: {
-            currency: change.plan.currency.toLowerCase(),
-            product: productId,
-            unit_amount: change.plan.amountCents,
-            recurring: { interval: 'month' },
-          },
-        },
-      ],
-      metadata: { st_workspace_id: workspaceId, st_plan_code: change.plan.code },
-      proration_behavior: change.upgrade ? 'always_invoice' : 'none',
-      ...(change.upgrade ? { payment_behavior: 'error_if_incomplete' as const } : {}),
-    });
+    await updateSubscriptionPlan(change, workspaceId);
   } catch (err) {
     console.error('Plan change failed', err);
     return {

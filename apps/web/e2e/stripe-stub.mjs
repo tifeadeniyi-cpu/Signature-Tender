@@ -11,6 +11,8 @@ if (!SECRET) throw new Error('STRIPE_WEBHOOK_SECRET is required');
 const signer = new Stripe('sk_test_stub');
 
 const sessions = new Map();
+const refundsByCharge = new Map();
+const subCalls = [];
 let seq = 0;
 const next = (p) => `${p}${Date.now().toString(36)}${++seq}`;
 
@@ -105,13 +107,74 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'POST' && url.pathname === '/v1/refunds') {
       const p = await read(req);
-      return json(res, 200, {
+      const pi = p.get('payment_intent');
+      const amount = Number(p.get('amount') ?? 0);
+      const metadata = {};
+      for (const [k, v] of p.entries()) {
+        const m = k.match(/^metadata\[(.+)\]$/);
+        if (m) metadata[m[1]] = v;
+      }
+      const refund = {
         id: next('re_stub'),
         object: 'refund',
-        payment_intent: p.get('payment_intent'),
+        payment_intent: pi,
+        charge: `ch_stub_${pi}`,
+        amount,
+        currency: 'usd',
+        reason: p.get('reason'),
         status: 'succeeded',
+        metadata,
+        created: Math.floor(Date.now() / 1000),
+      };
+      // Staff refunds (Transactions & Revenue): behave like Stripe and notify the app.
+      if (metadata.st_kind === 'admin_refund') {
+        const list = refundsByCharge.get(refund.charge) ?? [];
+        list.push(refund);
+        refundsByCharge.set(refund.charge, list);
+        const total = list.reduce((n, r) => n + r.amount, 0);
+        setTimeout(() => {
+          sendEvent('charge.refunded', {
+            id: refund.charge,
+            object: 'charge',
+            payment_intent: pi,
+            amount: total,
+            amount_refunded: total,
+            currency: 'usd',
+            status: 'succeeded',
+            paid: true,
+            refunded: true,
+            livemode: false,
+            created: Math.floor(Date.now() / 1000),
+            metadata: {},
+          }).catch((e) => console.error('stub refund event', e));
+        }, 50);
+      }
+      return json(res, 200, refund);
+    }
+    if (req.method === 'GET' && url.pathname === '/v1/refunds') {
+      const data = refundsByCharge.get(url.searchParams.get('charge') ?? '') ?? [];
+      return json(res, 200, { object: 'list', data, has_more: false });
+    }
+    if (req.method === 'GET' && (url.pathname === '/v1/charges' || url.pathname === '/v1/invoice_payments'))
+      return json(res, 200, { object: 'list', data: [], has_more: false });
+    const sub = url.pathname.match(/^\/v1\/subscriptions\/(sub_[\w]+)$/);
+    if (sub) {
+      const p = req.method === 'POST' ? await read(req) : new URLSearchParams();
+      subCalls.push({ method: req.method, id: sub[1], body: Object.fromEntries(p.entries()) });
+      return json(res, 200, {
+        id: sub[1],
+        object: 'subscription',
+        status: req.method === 'DELETE' ? 'canceled' : 'active',
+        cancel_at_period_end: p.get('cancel_at_period_end') === 'true',
+        items: { data: [{ id: 'si_stub', object: 'subscription_item' }] },
+        latest_invoice: 'in_stub_latest',
       });
     }
+    if (req.method === 'GET' && url.pathname === '/__stub/subscription-calls') return json(res, 200, subCalls);
+    if (req.method === 'GET' && /^\/v1\/products\/[\w]+$/.test(url.pathname))
+      return json(res, 200, { id: url.pathname.split('/').pop(), object: 'product' });
+    if (req.method === 'POST' && /^\/v1\/invoices\/in_[\w]+\/pay$/.test(url.pathname))
+      return json(res, 200, { id: url.pathname.split('/')[3], object: 'invoice', status: 'paid' });
 
     if (req.method === 'POST' && url.pathname === '/v1/billing_portal/sessions')
       return json(res, 200, { id: next('bps_'), url: `http://localhost:${PORT}/portal` });

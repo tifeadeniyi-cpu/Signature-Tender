@@ -32,6 +32,8 @@ export async function hasStrongSignIn(db: Database, userId: string): Promise<boo
 export type AdminPermission =
   | 'analytics.view'
   | 'revenue.view'
+  | 'revenue.aggregates'
+  | 'revenue.manage'
   | 'audit.view'
   | 'security.view'
   | 'system.view'

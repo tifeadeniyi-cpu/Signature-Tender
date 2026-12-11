@@ -29,6 +29,13 @@ import {
 } from '@st/core/studio/server';
 import { studioDeps, studioSettings } from '@/lib/studio';
 import { sendInvitations } from '@/lib/signing-mail';
+import {
+  bestEffort,
+  syncCharge,
+  syncChargeRefunds,
+  syncDispute,
+  syncRefund,
+} from '@/lib/revenue-sync';
 
 export const dynamic = 'force-dynamic';
 
@@ -196,6 +203,11 @@ async function handle(event: Stripe.Event) {
             amountRefunded: event.data.object.amount_refunded,
           });
       }
+      const charge = event.data.object;
+      await bestEffort('charge refunded', async () => {
+        await syncCharge(charge);
+        await syncChargeRefunds(charge);
+      });
       return;
     }
     case 'charge.dispute.created': {
@@ -209,8 +221,30 @@ async function handle(event: Stripe.Event) {
         await referralStep(async () => r.referralNotices);
         if (!r.found) await applyStudioReversal(db(), { paymentIntentId: pi, kind: 'dispute' });
       }
+      const dispute = event.data.object;
+      await bestEffort('dispute created', () => syncDispute(dispute));
       return;
     }
+    // Transactions & Revenue records: each charge and its fee, each refund, each dispute's
+    // progress and outcome. A won dispute returns the purchase to paid (see recordDispute).
+    case 'charge.succeeded':
+    case 'charge.failed':
+    case 'charge.updated':
+    case 'charge.captured':
+      await syncCharge(event.data.object);
+      return;
+    case 'charge.refund.updated':
+    case 'refund.created':
+    case 'refund.updated':
+    case 'refund.failed':
+      await syncRefund(event.data.object);
+      return;
+    case 'charge.dispute.updated':
+    case 'charge.dispute.closed':
+    case 'charge.dispute.funds_withdrawn':
+    case 'charge.dispute.funds_reinstated':
+      await syncDispute(event.data.object);
+      return;
     default:
       return;
   }

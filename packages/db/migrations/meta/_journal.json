@@ -274,6 +274,34 @@
       "when": 1797013116397,
       "tag": "0039_pricing_sync_payg",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1797013341374,
+      "tag": "0040_revenue_admin",
+      "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1797013342374,
+      "tag": "0041_revenue_admin_rls",
+      "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1797013343374,
+      "tag": "0042_revenue_money_actions",
+      "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1797013344374,
+      "tag": "0043_revenue_complimentary",
+      "breakpoints": true
     }
   ]
 }
