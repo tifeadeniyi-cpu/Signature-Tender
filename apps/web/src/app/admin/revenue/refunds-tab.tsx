@@ -32,6 +32,11 @@ const DISPUTE_STATUS: Record<string, string> = {
   disputed: 'Open',
 };
 
+/** Request time, for marking overdue disputes (server render only). */
+function currentTime() {
+  return Date.now();
+}
+
 export async function RefundsTab({ p, sp, userId, params, href, permissions }: RevTabProps) {
   const list = await listRevenueRefunds(db(), { userId }, p, { q: sp.q, status: sp.status, page: sp.page, size: sp.size });
   const { page, size } = pageOf(sp.page, sp.size);
@@ -50,7 +55,7 @@ export async function RefundsTab({ p, sp, userId, params, href, permissions }: R
     q.delete('q');
     return `/admin/revenue?${q}`;
   };
-  const now = Date.now();
+  const now = currentTime();
   return (
     <>
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">

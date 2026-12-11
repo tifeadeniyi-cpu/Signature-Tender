@@ -184,7 +184,7 @@ function SubscriptionDrawer({ s, params, active, expanded, canManage }: { s: Sub
             ['Allowance left this period', String(s.allowance_balance)],
           ]}
         />
-        <p className="text-xs text-slate-text">Entitlements come from the plan's current settings and the credit ledger.</p>
+        <p className="text-xs text-slate-text">Entitlements come from the plan&apos;s current settings and the credit ledger.</p>
       </div>
     );
   } else if (active === 'renewals') {
