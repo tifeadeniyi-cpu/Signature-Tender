@@ -24,6 +24,8 @@ import {
   applyInvoice,
   getBillingOverview,
   getBalances,
+  localizedCatalog,
+  resolveCheckoutPrice,
 } from '../src';
 import { APP_URL, OWNER_URL } from './env';
 import { makeUser } from './helpers';
@@ -251,6 +253,11 @@ describe('price book parsing', () => {
       { roundUpToWhole: true, roundingExempt: ['GBP'] },
     );
     expect(exempt.markets[0]!.prices[0]!.unitAmount).toBe(154);
+    // Dinar currencies keep the workbook's amounts by default (one dinar is about $3).
+    const KW = ['Kuwait', 'KW', 'KWD', ...GB.slice(3)];
+    const kw = parsePriceBook([HEAD, KW], {}, { roundUpToWhole: true });
+    expect(kw.markets[0]!.currency).toBe('KWD');
+    expect(kw.markets[0]!.prices[0]!.unitAmount).toBe(1540);
   });
 
   it('rejects a workbook with missing columns, duplicates or a changed U.S. row', () => {
@@ -563,6 +570,60 @@ describe('price book import', () => {
     await archivePrice(db, { userId: staff }, gbDraft!.id as string, 'test cleanup');
     await owner_.db.execute(
       sql`update pricing_markets set status = 'pending_verification' where country_code = 'GB'`,
+    );
+  });
+
+  it('shows an approved country price only once its market sells, priced on the server', async () => {
+    await owner_.db.execute(sql`insert into pricing_markets (country_code, name, currency, status)
+      values ('TV', 'Tuvalu', 'AUD', 'pending_verification')
+      on conflict (country_code) do update set currency = 'AUD', status = 'pending_verification'`);
+    const draft = await createPriceDraft(
+      db,
+      { userId: staff },
+      {
+        productCode: 'single_request',
+        scope: 'country',
+        countryCode: 'TV',
+        currency: 'AUD',
+        amount: 4,
+        credits: 1,
+        reason: 'test country price',
+      },
+    );
+    await submitPriceForApproval(db, { userId: staff }, draft.id);
+    await approvePrice(db, { userId: staff }, draft.id);
+    await publishPrice(db, { userId: staff }, draft.id, { confirm: true });
+
+    // Verified prices exist but the market is not open for checkout yet: still U.S. dollars.
+    let tv = await localizedCatalog(db, 'TV');
+    expect(tv.prices.single_request!.currency).toBe('USD');
+    expect(tv.prices.single_request!.disclosure).toBe('Prices are in US dollars (USD).');
+
+    await owner_.db.execute(
+      sql`update pricing_markets set status = 'checkout_enabled' where country_code = 'TV'`,
+    );
+    tv = await localizedCatalog(db, 'TV');
+    expect(tv.prices.single_request).toMatchObject({
+      mode: 'country',
+      currency: 'AUD',
+      unitAmount: 400,
+      display: 'A$4.00',
+      priceVersionId: draft.id,
+    });
+    const checkout = await resolveCheckoutPrice(db, {
+      productCode: 'single_request',
+      countryCode: 'TV',
+    });
+    expect(checkout.unitAmount).toBe(400);
+    // A made-up country code falls back to the U.S. price.
+    const junk = await resolveCheckoutPrice(db, {
+      productCode: 'single_request',
+      countryCode: 'tv;',
+    });
+    expect(junk.countryCode).toBe('US');
+
+    await owner_.db.execute(
+      sql`update pricing_markets set status = 'pending_verification' where country_code = 'TV'`,
     );
   });
 });

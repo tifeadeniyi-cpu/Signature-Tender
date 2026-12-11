@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { Zap, ShieldCheck, Layers, Upload, PenLine, Send, CloudUpload } from 'lucide-react';
-import { getPricing, formatMoney } from '@st/core';
+import { formatMoney, fromMinorUnits } from '@st/core';
+import { getLocalizedPricing } from '@/lib/localized-pricing';
 import { db } from '@/lib/db';
 import { ButtonLink } from '@/components/ui/button';
 import { PricingStrip } from '@/components/pricing-strip';
@@ -53,7 +54,7 @@ const STEPS = [
 ];
 
 export default async function HomePage() {
-  const [{ prices }, studio] = await Promise.all([getPricing(db()), getStudioSettings(db())]);
+  const [{ prices }, studio] = await Promise.all([getLocalizedPricing(), getStudioSettings(db())]);
   const single = prices.find((p) => p.code === 'single_request');
   const jsonLd = {
     '@context': 'https://schema.org',
@@ -68,7 +69,7 @@ export default async function HomePage() {
       ? {
           offers: {
             '@type': 'Offer',
-            price: (single.amountCents / 100).toFixed(2),
+            price: String(fromMinorUnits(single.amountCents, single.currency)),
             priceCurrency: single.currency.toUpperCase(),
             description: 'One signing request',
             url: absoluteUrl('/pricing'),
@@ -119,11 +120,8 @@ export default async function HomePage() {
             </ButtonLink>
             {single ? (
               <p className="mt-4 text-sm">
-                One-time fee:{' '}
-                <strong className="text-primary">
-                  {formatMoney(single.amountCents, single.currency)}
-                </strong>{' '}
-                per document
+                One-time fee: <strong className="text-primary">{single.display}</strong> per
+                document
               </p>
             ) : null}
           </div>
