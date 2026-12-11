@@ -8,7 +8,6 @@ import {
   createDocumentFromUpload,
   saveRecipients,
   saveFields,
-  markReadyToSend,
   getDocument,
   sendForSignature,
   getSignerView,
@@ -148,7 +147,7 @@ async function preparedDoc(
       },
     ]);
   await saveFields(db, actor, id, fields);
-  expect(await markReadyToSend(db, actor, id)).toEqual([]);
+  // No "mark ready to send" step: a prepared document is sent straight from `preparing`.
   return id;
 }
 
@@ -209,8 +208,9 @@ describe('sending', () => {
       },
       limits,
     );
+    // Nothing to send yet: the readiness check (not a status flag) blocks it.
     await expect(sendForSignature(db, storage, { userId: owner }, raw, TEST)).rejects.toMatchObject(
-      { code: 'conflict' },
+      { code: 'invalid', message: 'Add at least one signer.' },
     );
   });
 });

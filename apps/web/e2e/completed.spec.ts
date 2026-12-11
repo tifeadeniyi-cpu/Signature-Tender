@@ -49,7 +49,6 @@ async function sendAndSign(
   await page.getByRole('img', { name: 'Page 1 of 2' }).click({ position: { x: 200, y: 500 } });
   await page.getByRole('button', { name: 'Save and continue' }).click();
   await page.getByRole('button', { name: 'Save and continue' }).click();
-  await page.getByRole('button', { name: 'Mark ready to send' }).click();
   await page.getByRole('checkbox', { name: /This document is not one of these/ }).check();
   await page.getByRole('button', { name: 'Send test request' }).click();
   await expect(page.getByRole('heading', { name: 'Recipients' })).toBeVisible();

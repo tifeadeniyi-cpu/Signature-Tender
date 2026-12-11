@@ -38,6 +38,24 @@ export function stripe(): Stripe {
   return client;
 }
 
+/**
+ * The publishable key for the payment pop-up, or '' to use Stripe's hosted page instead. It must
+ * be a pk_ key in the same mode (test or live) as the secret key, or Stripe's form would fail.
+ */
+export function stripePublishableKey(): string {
+  const key = env().STRIPE_PUBLISHABLE_KEY.trim();
+  const m = /^pk_(test|live)_\w+$/.exec(key);
+  if (!m) {
+    if (key) console.warn('STRIPE_PUBLISHABLE_KEY is not a pk_test_/pk_live_ key; using the hosted payment page');
+    return '';
+  }
+  if ((m[1] === 'live') !== stripeLiveMode()) {
+    console.warn('STRIPE_PUBLISHABLE_KEY and STRIPE_SECRET_KEY are in different modes; using the hosted payment page');
+    return '';
+  }
+  return key;
+}
+
 export function webhookSecret(): string {
   const s = env().STRIPE_WEBHOOK_SECRET;
   if (!s) throw new Error('STRIPE_WEBHOOK_SECRET is not configured');

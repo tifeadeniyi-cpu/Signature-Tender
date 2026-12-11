@@ -1,23 +1,21 @@
 'use client';
 import { useState, useTransition } from 'react';
-import { useRouter } from 'next/navigation';
 import { PenLine, Send } from 'lucide-react';
-import type { DocumentStatus } from '@st/core';
 import { Button } from '@/components/ui/button';
 import { Alert } from '@/components/ui/feedback';
 import {
-  markReadyAction,
   deleteDraftAction,
   sendTestAction,
   sendLiveAction,
 } from '../../../actions';
+
+const NOT_READY = 'Fix the items listed above, then you can send.';
 
 export function ReviewActions({
   selfSign = false,
   documentId,
   canEdit,
   ready,
-  status,
   sendBlockedReason,
   testEnabled,
   liveNote,
@@ -27,8 +25,8 @@ export function ReviewActions({
   selfSign?: boolean;
   documentId: string;
   canEdit: boolean;
+  /** True when the readiness check finds nothing to fix. Sending needs no separate "mark ready" step. */
   ready: boolean;
-  status: DocumentStatus;
   sendBlockedReason: string | null;
   testEnabled: boolean;
   /** Present only when real sending is switched on; explains the credit or price. */
@@ -36,7 +34,6 @@ export function ReviewActions({
   /** Specialized-documents notice from configuration; the sender must confirm it to send. */
   notice: { intro: string; categories: string[]; confirm: string } | null;
 }) {
-  const router = useRouter();
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [pending, start] = useTransition();
@@ -45,23 +42,6 @@ export function ReviewActions({
 
   return (
     <div className="mt-4 flex flex-col gap-3">
-      {canEdit && status !== 'ready_to_send' ? (
-        <Button
-          type="button"
-          variant="secondary"
-          disabled={!ready}
-          loading={pending}
-          onClick={() =>
-            start(async () => {
-              const r = await markReadyAction(documentId);
-              setMsg({ ok: r.ok, text: r.message ?? '' });
-              if (r.ok) router.refresh();
-            })
-          }
-        >
-          Mark ready to send
-        </Button>
-      ) : null}
       {sendBlockedReason ? (
         <>
           <Button type="button" disabled aria-describedby="send-blocked">
@@ -97,7 +77,7 @@ export function ReviewActions({
             <>
               <Button
                 type="button"
-                disabled={status !== 'ready_to_send' || pending || needAck}
+                disabled={!ready || pending || needAck}
                 loading={pending}
                 aria-describedby="send-live-note"
                 onClick={() =>
@@ -119,7 +99,7 @@ export function ReviewActions({
                 )}
               </Button>
               <p id="send-live-note" className="text-xs">
-                {status !== 'ready_to_send' ? 'Mark the document ready to send first.' : liveNote}
+                {!ready ? NOT_READY : liveNote}
               </p>
             </>
           ) : null}
@@ -128,7 +108,7 @@ export function ReviewActions({
               <Button
                 type="button"
                 variant={liveNote !== null ? 'secondary' : 'primary'}
-                disabled={status !== 'ready_to_send' || pending || needAck}
+                disabled={!ready || pending || needAck}
                 loading={pending}
                 aria-describedby="send-test-note"
                 onClick={() =>
@@ -149,8 +129,8 @@ export function ReviewActions({
                 )}
               </Button>
               <p id="send-test-note" className="text-xs">
-                {status !== 'ready_to_send'
-                  ? 'Mark the document ready to send first.'
+                {!ready
+                  ? NOT_READY
                   : liveNote !== null
                     ? 'Test requests are free and marked TEST on every page and email.'
                     : 'Test requests are free and marked TEST on every page and email. Real sending opens after security and legal review.'}

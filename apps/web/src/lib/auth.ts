@@ -6,7 +6,7 @@ import { twoFactor, haveIBeenPwned } from 'better-auth/plugins';
 import { passkey } from '@better-auth/passkey';
 import { expo } from '@better-auth/expo';
 import { schema } from '@st/db';
-import { attributeNewAccount, markReferralVerified } from '@st/core';
+import { attributeNewAccount, markReferralVerified, recordSignIn } from '@st/core';
 import { db } from './db';
 import { env } from './env';
 import { socialProvidersConfig } from './social-providers';
@@ -83,6 +83,18 @@ function build() {
       },
     },
     databaseHooks: {
+      session: {
+        create: {
+          // Each new session is one sign-in; after a few, the app suggests two-factor sign-in.
+          after: async (session) => {
+            try {
+              await recordSignIn(db(), session.userId);
+            } catch (err) {
+              console.error('Sign-in count failed', err);
+            }
+          },
+        },
+      },
       user: {
         create: {
           // Records who referred a brand-new account (from the signed referral cookie). Existing

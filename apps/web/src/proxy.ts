@@ -10,18 +10,26 @@ export function proxy(request: NextRequest) {
   const isDev = process.env.NODE_ENV === 'development';
   // The signed-in app embeds the Google Drive Picker (Google's own iframe and scripts).
   const google = request.nextUrl.pathname.startsWith('/app/');
+  // Signature Studio shows Stripe's payment form in a pop-up (embedded Checkout). Stripe.js is
+  // loaded by our own (nonce-trusted) code, so 'strict-dynamic' allows it; the host is listed for
+  // browsers without 'strict-dynamic'. The browser keeps the policy of the first page it loaded
+  // while moving around the site, so every page that can link to the Studio needs these sources.
+  // Recipient signing pages (/sign/...) never take payments and stay without them.
+  const stripe = !request.nextUrl.pathname.startsWith('/sign/');
+  const frames = [
+    ...(google
+      ? ['https://docs.google.com', 'https://drive.google.com', 'https://accounts.google.com', 'https://content.googleapis.com']
+      : []),
+    ...(stripe ? ['https://js.stripe.com', 'https://*.js.stripe.com', 'https://checkout.stripe.com', 'https://hooks.stripe.com'] : []),
+  ];
   const csp = [
     "default-src 'self'",
-    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${isDev ? " 'unsafe-eval'" : ''}`,
+    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${stripe ? ' https://js.stripe.com' : ''}${isDev ? " 'unsafe-eval'" : ''}`,
     "style-src 'self' 'unsafe-inline'",
-    `img-src 'self' data: blob:${google ? ' https://*.googleusercontent.com https://ssl.gstatic.com https://www.gstatic.com' : ''}`,
+    `img-src 'self' data: blob:${google ? ' https://*.googleusercontent.com https://ssl.gstatic.com https://www.gstatic.com' : ''}${stripe ? ' https://*.stripe.com' : ''}`,
     "font-src 'self'",
-    `connect-src 'self'${google ? ' https://apis.google.com https://content.googleapis.com https://www.googleapis.com' : ''}`,
-    ...(google
-      ? [
-          'frame-src https://docs.google.com https://drive.google.com https://accounts.google.com https://content.googleapis.com',
-        ]
-      : []),
+    `connect-src 'self'${google ? ' https://apis.google.com https://content.googleapis.com https://www.googleapis.com' : ''}${stripe ? ' https://api.stripe.com https://checkout.stripe.com https://merchant-ui-api.stripe.com https://m.stripe.network https://q.stripe.com https://errors.stripe.com' : ''}`,
+    ...(frames.length ? [`frame-src ${frames.join(' ')}`] : []),
     "worker-src 'self' blob:",
     "frame-ancestors 'none'",
     "base-uri 'self'",

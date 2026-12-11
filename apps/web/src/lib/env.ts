@@ -39,6 +39,10 @@ const schema = z.object({
   // Stripe. sk_test_ for test mode, sk_live_ for real payments. Leave empty to keep payments unavailable.
   STRIPE_SECRET_KEY: z.string().optional().default(''),
   STRIPE_WEBHOOK_SECRET: z.string().optional().default(''),
+  // Publishable key (pk_test_ / pk_live_, same mode as the secret key). Not a secret: it lets the
+  // browser show Stripe's payment form in a pop-up. Leave empty to send buyers to Stripe's page.
+  // A malformed value never breaks the site: stripePublishableKey() ignores it.
+  STRIPE_PUBLISHABLE_KEY: z.string().optional().default(''),
   // Development and test only: point the Stripe client at a local stand-in (used by e2e tests).
   STRIPE_API_HOST: z.string().optional(),
   STRIPE_API_PORT: z.coerce.number().optional(),

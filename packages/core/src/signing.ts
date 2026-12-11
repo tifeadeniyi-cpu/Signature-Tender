@@ -88,6 +88,8 @@ export function signerTimeZone(device: string | null | undefined, ip: string | n
 type RequestRow = typeof schema.signingRequests.$inferSelect;
 type RecipientRow = typeof schema.requestRecipients.$inferSelect;
 export type RequestStatus = RequestRow['status'];
+/** Preparation states a document can be sent from once it passes `checkReadiness`. */
+const SENDABLE_DOCUMENT_STATUSES = ['ready_for_preparation', 'preparing', 'ready_to_send'];
 
 export const CLOSED_STATUSES: RequestStatus[] = ['completed', 'declined', 'expired', 'cancelled'];
 const SIGNABLE_STATUSES: RequestStatus[] = ['sent', 'in_progress'];
@@ -376,8 +378,9 @@ export async function sendForSignature(
     )) as unknown as { ok: boolean }[];
     if (!canSend?.ok)
       throw new AppError('forbidden', 'Your role does not allow sending documents.');
-    if (doc.status !== 'ready_to_send')
-      throw new AppError('conflict', 'Mark the document ready to send first.');
+    // No separate "mark ready" step: the readiness check below decides whether it can be sent.
+    if (!SENDABLE_DOCUMENT_STATUSES.includes(doc.status))
+      throw new AppError('conflict', 'This document is still being processed. Try again shortly.');
     const [open] = await tx
       .select({ id: schema.signingRequests.id })
       .from(schema.signingRequests)

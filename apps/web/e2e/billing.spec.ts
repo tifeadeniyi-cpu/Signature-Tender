@@ -55,8 +55,6 @@ test('pay for one request, then buy a credit pack, all confirmed by webhook', as
   await page.getByRole('button', { name: 'Save and continue' }).click();
   await page.getByRole('button', { name: 'Save and continue' }).click();
   await expect(page).toHaveURL(/review$/);
-  await page.getByRole('button', { name: 'Mark ready to send' }).click();
-  await expect(page.getByText('Marked ready to send.')).toBeVisible();
 
   // Real sending with no credits: the request waits for payment and nobody is emailed.
   await expect(

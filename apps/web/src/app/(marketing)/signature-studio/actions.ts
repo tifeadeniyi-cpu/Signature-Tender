@@ -1,5 +1,4 @@
 'use server';
-import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import { ZodError } from 'zod';
 import { AppError } from '@st/core';
@@ -11,6 +10,7 @@ import {
   deleteDesign,
   duplicateDesign,
   getPurchasedDesign,
+  getStudioCheckoutStatus,
   hitRateLimit,
   recordStudioEvent,
   renameDesign,
@@ -18,11 +18,12 @@ import {
   setDefaultDesign,
   storeUpload,
   type StudioEvent,
+  type StudioFormat,
 } from '@st/core/studio/server';
 import { db } from '@/lib/db';
-import { appUrl, paymentsAvailable } from '@/lib/billing';
+import { paymentsAvailable, returnUrl } from '@/lib/billing';
 import { getSession } from '@/lib/session';
-import { stripe } from '@/lib/stripe';
+import { stripe, stripePublishableKey } from '@/lib/stripe';
 import { storage } from '@/lib/storage';
 import {
   JPEG_BACKGROUNDS,
@@ -135,20 +136,30 @@ export async function continueToCheckoutAction(input: {
 
 const STRIPE_DOWN = 'We could not reach our payment provider. You have not been charged. Please try again.';
 
-/** "Pay $0.99 & Unlock": the amount comes from settings; payment is confirmed only by the webhook. */
-export async function payForDesignAction(designId: string, _prev: unknown): Promise<StudioResult> {
+export type StudioPayment =
+  | { mode: 'popup'; purchaseId: string; clientSecret: string; publishableKey: string }
+  | { mode: 'redirect'; url: string };
+
+/**
+ * "Pay $0.99 & Unlock". The amount comes from settings, and payment is confirmed only by the
+ * webhook. With a publishable key configured, Stripe's payment form opens in a pop-up on the
+ * page (embedded Checkout); without one, the buyer goes to Stripe's hosted page and comes back.
+ */
+export async function startStudioPaymentAction(designId: string): Promise<StudioResult<{ payment: StudioPayment }>> {
   const user = await signedInUser();
-  if (!user) redirect(`/sign-in?next=${encodeURIComponent('/signature-studio/continue')}`);
+  if (!user) return { ok: false, message: 'Your session has ended. Sign in again to pay; your design is saved.' };
   const settings = await studioSettings();
   if (!(await paymentsAvailable()))
     return { ok: false, message: 'Payments are not switched on yet. Your design is saved in your library.' };
   if (!(await hitRateLimit(db(), `checkout:${user.id}`, settings.limits.checkoutsPerHour)))
     return { ok: false, message: SLOW_DOWN };
-  let url: string;
+  const publishableKey = stripePublishableKey();
   try {
     const plan = await beginStudioCheckout(db(), user.id, designId, settings);
     try {
       const meta = { st_kind: 'signature_studio', st_purchase_id: plan.purchaseId };
+      // Back to the return page on the site the buyer is using, so they stay signed in.
+      const back = await returnUrl(`/signature-studio/return?p=${plan.purchaseId}`);
       const session = await stripe().checkout.sessions.create(
         {
           mode: 'payment',
@@ -166,14 +177,28 @@ export async function payForDesignAction(designId: string, _prev: unknown): Prom
           ],
           metadata: meta,
           payment_intent_data: { metadata: meta },
-          success_url: appUrl(`/signature-studio/return?p=${plan.purchaseId}`),
-          cancel_url: appUrl(`/signature-studio/checkout/${plan.designId}?checkout=cancelled`),
+          ...(publishableKey
+            ? {
+                ui_mode: 'embedded_page' as const,
+                // Cards finish inside the pop-up. Payment methods that must visit their bank
+                // come back to the return page, which waits for the webhook as before.
+                redirect_on_completion: 'if_required' as const,
+                return_url: back,
+              }
+            : {
+                success_url: back,
+                cancel_url: await returnUrl(`/signature-studio/checkout/${plan.designId}?checkout=cancelled`),
+              }),
         },
         { idempotencyKey: `studio-checkout:${plan.purchaseId}` },
       );
-      if (!session.url) throw new Error('Stripe returned no checkout URL');
       await attachStudioCheckout(db(), user.id, plan.purchaseId, session.id);
-      url = session.url;
+      if (publishableKey) {
+        if (!session.client_secret) throw new Error('Stripe returned no client secret');
+        return { ok: true, payment: { mode: 'popup', purchaseId: plan.purchaseId, clientSecret: session.client_secret, publishableKey } };
+      }
+      if (!session.url) throw new Error('Stripe returned no checkout URL');
+      return { ok: true, payment: { mode: 'redirect', url: session.url } };
     } catch (err) {
       console.error('Studio checkout failed', err);
       await abandonStudioCheckout(db(), user.id, plan.purchaseId, err instanceof Error ? err.message : 'error');
@@ -182,7 +207,42 @@ export async function payForDesignAction(designId: string, _prev: unknown): Prom
   } catch (err) {
     return fail(err);
   }
-  redirect(url);
+}
+
+export type StudioPaymentStatus =
+  | { state: 'pending' }
+  | { state: 'paid'; designId: string; formats: StudioFormat[] }
+  | { state: 'failed'; message: string };
+
+/**
+ * Polled by the payment pop-up after Stripe says the form is done. Only our own records count,
+ * and only the signed webhook marks a purchase paid.
+ */
+export async function studioPaymentStatusAction(purchaseId: string): Promise<StudioResult<{ status: StudioPaymentStatus }>> {
+  try {
+    const user = await signedInUser();
+    if (!user) return { ok: false, message: 'Your session has ended. Sign in again to see your signature.' };
+    const status = await getStudioCheckoutStatus(db(), user.id, purchaseId);
+    if (!status) return { ok: false, message: 'Purchase not found.' };
+    if (status.status === 'paid') {
+      const info = await getPurchasedDesign(db(), user.id, status.designId, await studioSettings());
+      return { ok: true, status: { state: 'paid', designId: status.designId, formats: info?.formats ?? [] } };
+    }
+    if (['failed', 'expired', 'refunded', 'disputed', 'duplicate'].includes(status.status))
+      return {
+        ok: true,
+        status: {
+          state: 'failed',
+          message:
+            status.status === 'duplicate'
+              ? 'You already own this design, so this payment is being refunded.'
+              : 'Your payment did not go through and you have not been charged.',
+        },
+      };
+    return { ok: true, status: { state: 'pending' } };
+  } catch (err) {
+    return fail(err);
+  }
 }
 
 /** A short-lived link to one purchased file. It only works for the signed-in owner. */

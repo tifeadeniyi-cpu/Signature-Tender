@@ -41,6 +41,7 @@ import {
   studioEventAction,
   uploadStudioImageAction,
 } from '@/app/(marketing)/signature-studio/actions';
+import { StudioPaymentDialog, StudioReadyDialog, useStudioPayment, type PaidDesign } from './payment-dialog';
 import { ArtworkSvg, BACKGROUNDS, StudioCanvas, backgroundStyle, type Background, type CanvasMode } from './canvas';
 import { ChipButton } from './controls';
 import { ElementInspector, ElementsPanel, SmartStrokePanel } from './element-panels';
@@ -126,6 +127,9 @@ export function StudioEditor({
   const [status, setStatus] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [authOpen, setAuthOpen] = useState(false);
+  const pay = useStudioPayment();
+  const [paid, setPaid] = useState<PaidDesign | null>(null);
+  const libraryHref = context === 'app' ? '/app/signature-studio/library' : '/signature-studio/library';
   const uploads = useRef(new Map<string, string>());
 
   const track = useCallback((event: string, props: Record<string, string> = {}) => {
@@ -236,8 +240,18 @@ export function StudioEditor({
     setBusy(false);
     if (!r.ok) return setStatus({ tone: 'error', text: r.message });
     setIds((x) => ({ ...x, [kind]: r.id }));
-    if (r.needsAuth) setAuthOpen(true);
-    else router.push(r.next);
+    if (r.needsAuth) return setAuthOpen(true);
+    // Signed in: pay in a pop-up on this page (or on Stripe's page when the pop-up is unavailable).
+    await pay.start(r.id);
+  }
+
+  function onPaid(p: PaidDesign) {
+    pay.close();
+    setPaid(p);
+    // The purchased design is frozen; further edits start a new draft.
+    setIds((x) => ({ ...x, [kind]: null }));
+    setStatus(null);
+    router.refresh();
   }
 
   async function upload(file: Blob) {
@@ -294,7 +308,7 @@ export function StudioEditor({
           }}
         />
       );
-    if (section === 'saved') return <SavedPanel signedIn={signedIn} saved={saved} onOpen={openSaved} libraryHref={context === 'app' ? '/app/signature-studio/library' : '/signature-studio/library'} />;
+    if (section === 'saved') return <SavedPanel signedIn={signedIn} saved={saved} onOpen={openSaved} libraryHref={libraryHref} />;
     if (section === 'help') return <HelpPanel price={price} />;
     const typeTools = (
       <>
@@ -538,6 +552,7 @@ export function StudioEditor({
             </div>
           </div>
           {status ? <Alert tone={status.tone}>{status.text}</Alert> : null}
+          {pay.error ? <Alert tone="error">{pay.error}</Alert> : null}
         </div>
 
         {/* Tools: a side panel on desktop, a sheet under the canvas on phones */}
@@ -580,7 +595,7 @@ export function StudioEditor({
             {signedIn ? `Download it in high resolution for ${price}. No subscription.` : `Sign in and download it for ${price}. No subscription.`}
           </p>
         </div>
-        <Button type="button" onClick={() => void download()} loading={busy} disabled={!settings.purchasesEnabled} variant="gold">
+        <Button type="button" onClick={() => void download()} loading={busy || pay.busy} disabled={!settings.purchasesEnabled} variant="gold">
           {signedIn ? `Download — ${price}` : `Sign In to Download — ${price}`}
         </Button>
       </div>
@@ -593,6 +608,23 @@ export function StudioEditor({
         </p>
       ) : null}
       {authOpen ? <AuthModal price={price} onClose={() => setAuthOpen(false)} rendered={rendered} imageHref={imageHref} /> : null}
+      {pay.payment ? (
+        <StudioPaymentDialog
+          payment={pay.payment}
+          price={price}
+          preview={<ArtworkSvg rendered={rendered} imageHref={imageHref} className="[&>svg]:mx-auto [&>svg]:max-h-16 [&>svg]:w-auto" label="Your signature design" />}
+          onPaid={onPaid}
+          onClose={pay.close}
+        />
+      ) : null}
+      {paid ? (
+        <StudioReadyDialog
+          paid={paid}
+          preview={<ArtworkSvg rendered={rendered} imageHref={imageHref} className="[&>svg]:mx-auto [&>svg]:max-h-24 [&>svg]:w-auto" label="Your purchased signature" />}
+          libraryHref={libraryHref}
+          onClose={() => setPaid(null)}
+        />
+      ) : null}
     </div>
   );
 }
@@ -641,7 +673,7 @@ function AuthModal({
       ref={ref}
       onClose={onClose}
       aria-labelledby="studio-auth-title"
-      className="w-[min(28rem,calc(100vw-2rem))] rounded-2xl border border-border p-0 shadow-2xl backdrop:bg-primary/50"
+      className="m-auto w-[min(28rem,calc(100vw-2rem))] rounded-2xl border border-border p-0 shadow-2xl backdrop:bg-primary/50"
     >
       <div className="p-6">
         <div className="flex items-start justify-between gap-4">
