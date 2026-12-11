@@ -170,9 +170,20 @@ function headerIndex(headers: Cell[], name: string): number {
  * Parses the matrix sheet. `rows[0]` must be the header row. `meta` carries the Read Me facts the
  * import records with the reference rates.
  */
+export interface PriceBookOptions {
+  /**
+   * Round every local (non-U.S.) price up to the next whole unit of its currency, as the founder
+   * asked on 2026-12-11 (£1.54 → £2). The U.S. baseline is never rounded.
+   */
+  roundUpToWhole?: boolean;
+  /** Currencies that keep the workbook's amounts even when rounding up (e.g. ['KWD']). */
+  roundingExempt?: string[];
+}
+
 export function parsePriceBook(
   rows: Cell[][],
   meta: { fxAsOf?: string | null; fxSource?: string | null } = {},
+  options: PriceBookOptions = {},
 ): PriceBookResult {
   const issues: PriceBookIssue[] = [];
   const headers = rows[0] ?? [];
@@ -263,9 +274,19 @@ export function parsePriceBook(
       }
       let unitAmount: number;
       let overageAmount: number | null = null;
+      const roundUp =
+        options.roundUpToWhole && iso !== 'US' && !options.roundingExempt?.includes(currency);
+      // Strip float noise (29.990000000000002) before rounding up, so 3.0000001 stays 3.
+      const up = (v: number) => (roundUp ? Math.ceil(Math.round(v * 1e6) / 1e6) : v);
+      const price = up(raw);
+      const overage = rawOverage === null ? null : up(rawOverage);
+      if (roundUp && price >= raw * 1.5)
+        review.push(`${p.header} rounds up from ${raw} to ${price} ${currency}`);
+      if (roundUp && overage !== null && rawOverage !== null && overage >= rawOverage * 1.5)
+        review.push(`${p.overageHeader} rounds up from ${rawOverage} to ${overage} ${currency}`);
       try {
-        unitAmount = toMinorUnits(raw, currency);
-        if (rawOverage !== null) overageAmount = toMinorUnits(rawOverage, currency);
+        unitAmount = toMinorUnits(price, currency);
+        if (overage !== null) overageAmount = toMinorUnits(overage, currency);
       } catch (err) {
         issues.push({
           level: 'error',
@@ -275,15 +296,17 @@ export function parsePriceBook(
         });
         continue;
       }
-      const usd = fx ? raw / fx : null;
-      if (fx && multiplier) {
+      const usd = fx ? price / fx : null;
+      if (fx && multiplier && !roundUp) {
         const expected = (US_BASELINE[p.product].amount / 100) * multiplier;
         if (Math.abs((usd! - expected) / expected) > 0.1)
           review.push(
             `${p.header}: ${raw} ${currency} is ${Math.round((usd! / expected - 1) * 100)}% away from the band price`,
           );
+      }
+      if (fx) {
         if (usd! < 0.5) review.push(`${p.header} is below Stripe's $0.50 minimum after conversion`);
-        if (rawOverage !== null && rawOverage / fx < 0.5)
+        if (overage !== null && overage / fx < 0.5)
           review.push(`${p.overageHeader} is below Stripe's $0.50 minimum after conversion`);
       }
       prices.push({

@@ -1,5 +1,5 @@
 import JSZip from 'jszip';
-import { parsePriceBook, type PriceBookResult } from './price-book';
+import { parsePriceBook, type PriceBookOptions, type PriceBookResult } from './price-book';
 
 /**
  * A small .xlsx reader for the price book. It reads saved cell values only (formulas are never
@@ -97,7 +97,10 @@ export async function readXlsxSheets(
 }
 
 /** Reads and checks the price book workbook. See parsePriceBook for the rules. */
-export async function readPriceBookXlsx(data: ArrayBuffer | Uint8Array): Promise<PriceBookResult> {
+export async function readPriceBookXlsx(
+  data: ArrayBuffer | Uint8Array,
+  options: PriceBookOptions = {},
+): Promise<PriceBookResult> {
   const sheets = await readXlsxSheets(data);
   const meta: { fxAsOf?: string | null; fxSource?: string | null } = {};
   for (const name of ['Read Me', 'US Baseline']) {
@@ -107,5 +110,5 @@ export async function readPriceBookXlsx(data: ArrayBuffer | Uint8Array): Promise
       if (!meta.fxSource && /^fx reference( source)?$/.test(key)) meta.fxSource = String(v ?? '');
     }
   }
-  return parsePriceBook(sheets['Country Price Matrix'] ?? [[]], meta);
+  return parsePriceBook(sheets['Country Price Matrix'] ?? [[]], meta, options);
 }

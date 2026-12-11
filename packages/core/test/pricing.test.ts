@@ -234,6 +234,23 @@ describe('price book parsing', () => {
     expect(gb.initialStatus).toBe('pending_verification');
   });
 
+  it('rounds local prices up to whole units when asked, never the U.S. baseline', () => {
+    const r = parsePriceBook([HEAD, US, GB, JP], {}, { roundUpToWhole: true });
+    const gb = r.markets.find((m) => m.countryCode === 'GB')!;
+    expect(gb.prices.find((p) => p.product === 'single_request')!.unitAmount).toBe(200);
+    const starter = gb.prices.find((p) => p.product === 'plan:starter:month')!;
+    expect(starter).toMatchObject({ unitAmount: 700, overageAmount: 100 });
+    expect(gb.needsReview.join(' ')).toMatch(/rounds up from 0.61 to 1/);
+    expect(r.markets.find((m) => m.countryCode === 'JP')!.prices[0]!.unitAmount).toBe(325);
+    expect(r.markets.find((m) => m.countryCode === 'US')!.prices[0]!.unitAmount).toBe(199);
+    const exempt = parsePriceBook(
+      [HEAD, GB],
+      {},
+      { roundUpToWhole: true, roundingExempt: ['GBP'] },
+    );
+    expect(exempt.markets[0]!.prices[0]!.unitAmount).toBe(154);
+  });
+
   it('rejects a workbook with missing columns, duplicates or a changed U.S. row', () => {
     expect(parsePriceBook([HEAD.slice(0, 10), US]).summary.errors).toBe(1);
     expect(parsePriceBook([HEAD, GB, GB]).issues[0]!.message).toMatch(/more than once/);
