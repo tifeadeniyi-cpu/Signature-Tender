@@ -288,6 +288,13 @@
       "when": 1797013342374,
       "tag": "0040_revenue_admin_rls",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1797013343374,
+      "tag": "0041_revenue_money_actions",
+      "breakpoints": true
     }
   ]
 }

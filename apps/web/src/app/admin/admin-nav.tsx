@@ -129,7 +129,7 @@ function Links({ permissions, collapsed }: { permissions: string[]; collapsed?: 
               {subs.length ? (
                 <ul className="mt-1 flex flex-col gap-0.5 pl-9" aria-label={`${label} sections`}>
                   {subs.map((c) => {
-                    const on = c.tab === tab;
+                    const on = path === href && c.tab === tab;
                     return (
                       <li key={c.tab}>
                         <Link

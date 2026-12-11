@@ -46,3 +46,4 @@ export * from './pricing-admin';
 export * from './countries';
 export * from './admin-revenue';
 export * from './revenue-sync';
+export * from './revenue-admin';

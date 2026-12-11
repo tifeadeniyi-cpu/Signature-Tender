@@ -8,6 +8,7 @@ import {
   index,
   uniqueIndex,
   check,
+  jsonb,
 } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 import { user } from './auth';
@@ -175,3 +176,85 @@ export const subscriptionEvents = pgTable(
     ),
   ],
 );
+
+/**
+ * Every staff money action (refund requested, plan changed, credits adjusted, dispute assigned,
+ * transaction flagged), hash-chained: each row's hash covers the previous row's hash, so editing
+ * or removing any past row breaks the chain and the reconciliation check reports it. Append-only.
+ */
+export const revenueAdminActions = pgTable(
+  'revenue_admin_actions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    /** Assigned inside the insert trigger, after the chain lock, so order matches the chain. */
+    seq: integer('seq').notNull().default(0),
+    action: text('action').notNull(),
+    targetRef: text('target_ref'),
+    saleId: uuid('sale_id'),
+    workspaceId: uuid('workspace_id').references(() => workspaces.id, { onDelete: 'restrict' }),
+    stripeObject: text('stripe_object'),
+    amountCents: integer('amount_cents'),
+    currency: text('currency'),
+    reason: text('reason').notNull(),
+    details: jsonb('details').$type<Record<string, unknown>>().notNull().default({}),
+    actorUserId: text('actor_user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'restrict' }),
+    occurredAt: timestamp('occurred_at', { withTimezone: true }).notNull().defaultNow(),
+    prevHash: text('prev_hash').notNull().default(''),
+    hash: text('hash').notNull().default(''),
+  },
+  (t) => [
+    uniqueIndex('revenue_admin_actions_seq_uq').on(t.seq),
+    index('revenue_admin_actions_sale_idx').on(t.saleId),
+    check('revenue_admin_actions_reason', sql`length(btrim(${t.reason})) > 0`),
+  ],
+);
+
+/** Finance alerts and review flags: open until a staff member resolves or dismisses them. */
+export const revenueAlerts = pgTable(
+  'revenue_alerts',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    kind: text('kind').notNull(),
+    severity: text('severity').notNull().default('warning'),
+    title: text('title').notNull(),
+    detail: text('detail'),
+    saleId: uuid('sale_id'),
+    targetRef: text('target_ref'),
+    status: text('status').notNull().default('open'),
+    assignedTo: text('assigned_to').references(() => user.id, { onDelete: 'restrict' }),
+    /** One open alert per condition: a re-run of the same check does not duplicate it. */
+    dedupeKey: text('dedupe_key'),
+    createdBy: text('created_by').references(() => user.id, { onDelete: 'restrict' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+    resolvedAt: timestamp('resolved_at', { withTimezone: true }),
+    resolutionNote: text('resolution_note'),
+  },
+  (t) => [
+    uniqueIndex('revenue_alerts_dedupe_uq').on(t.dedupeKey),
+    index('revenue_alerts_status_idx').on(t.status, t.createdAt),
+    check(
+      'revenue_alerts_kind',
+      sql`${t.kind} in ('flagged','reconciliation','refund_failed','dispute_due','payment_failures','webhook_backlog','chain_broken')`,
+    ),
+    check('revenue_alerts_severity', sql`${t.severity} in ('info','warning','critical')`),
+    check(
+      'revenue_alerts_status',
+      sql`${t.status} in ('open','acknowledged','resolved','dismissed')`,
+    ),
+  ],
+);
+
+/** Each reconciliation run: when, what it compared, and how many exceptions it raised. */
+export const revenueReconciliationRuns = pgTable('revenue_reconciliation_runs', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  startedAt: timestamp('started_at', { withTimezone: true }).notNull().defaultNow(),
+  finishedAt: timestamp('finished_at', { withTimezone: true }),
+  status: text('status').notNull().default('running'),
+  checked: integer('checked').notNull().default(0),
+  exceptions: integer('exceptions').notNull().default(0),
+  details: jsonb('details').$type<Record<string, unknown>>().notNull().default({}),
+  triggeredBy: text('triggered_by').references(() => user.id, { onDelete: 'restrict' }),
+});

@@ -171,7 +171,10 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
     CASE p.kind
       WHEN 'subscription' THEN coalesce(sp.name, initcap(coalesce(p.plan_code, 'Plan'))) || ' subscription (monthly)'
       WHEN 'credits' THEN p.credits || ' credit pack'
-      ELSE CASE WHEN p.price_code = 'self_sign' THEN 'Sign it yourself' ELSE 'Pay-per-document send' END
+      -- A send can be bought together with a credit pack in one checkout (credits > 1).
+      ELSE CASE WHEN p.price_code = 'self_sign' THEN 'Sign it yourself'
+                WHEN p.credits > 1 THEN 'Pay-per-document send with credit pack (' || p.credits || ' credits)'
+                ELSE 'Pay-per-document send' END
     END,
     p.workspace_id, p.created_by, p.plan_code, p.credits, p.amount_cents, p.amount_refunded_cents,
     upper(p.currency), p.status::text,

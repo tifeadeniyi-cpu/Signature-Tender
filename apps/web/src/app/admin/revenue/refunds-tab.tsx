@@ -173,15 +173,24 @@ export async function RefundsTab({ p, sp, userId, params, href, permissions }: R
         />
         {list.disputes.some((d) => /^(dp|du)_/.test(d.id)) ? (
           <p className="text-xs text-slate-text">
-            Open a dispute in Stripe to add evidence:{' '}
+            Open disputes:{' '}
             {list.disputes
               .filter((d) => /^(dp|du)_/.test(d.id) && d.outcome === 'open')
               .map((d, i) => (
                 <span key={d.id}>
-                  {i ? ', ' : ''}
-                  <a href={stripeLink('disputes', d.id, live)} target="_blank" rel="noopener noreferrer" className="font-mono underline">
-                    {d.id}
+                  {i ? ' · ' : ''}
+                  {canManage ? (
+                    <Link href={`/admin/revenue/dispute?id=${d.id}`} className="font-mono underline">
+                      {d.id}
+                    </Link>
+                  ) : (
+                    <span className="font-mono">{d.id}</span>
+                  )}{' '}
+                  (
+                  <a href={stripeLink('disputes', d.id, live)} target="_blank" rel="noopener noreferrer" className="underline">
+                    Stripe
                   </a>
+                  )
                 </span>
               ))}
           </p>

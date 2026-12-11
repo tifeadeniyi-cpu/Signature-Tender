@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { Coins, Download, ChevronDown } from 'lucide-react';
+import { BellRing, Coins, Download, ChevronDown } from 'lucide-react';
 import {
   COMPARE_LABEL,
   REVENUE_TABS,
@@ -113,6 +113,12 @@ export default async function RevenuePage({ searchParams }: { searchParams: Prom
               ...(currency !== 'USD' ? { currency } : {}),
             }}
           />
+          <Link
+            href="/admin/revenue/alerts"
+            className="inline-flex h-10 items-center gap-2 rounded-lg border border-border bg-white px-4 text-sm font-semibold text-heading hover:bg-cream"
+          >
+            <BellRing className="size-4" aria-hidden /> Alerts
+          </Link>
           <details className="relative">
             <summary className="inline-flex h-10 cursor-pointer list-none items-center gap-2 rounded-lg bg-gold px-4 text-sm font-semibold text-heading hover:bg-soft-gold">
               <Download className="size-4" aria-hidden /> Export report
