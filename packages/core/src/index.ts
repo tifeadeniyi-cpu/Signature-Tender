@@ -18,6 +18,7 @@ export * from './board';
 export * from './retrieval';
 export * from './team';
 export * from './contacts';
+export * from './contacts-v2';
 export * from './templates';
 export * from './branding';
 export * from './health';

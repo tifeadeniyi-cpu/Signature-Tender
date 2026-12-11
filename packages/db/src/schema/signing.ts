@@ -150,6 +150,8 @@ export const requestRecipients = pgTable(
     declineReason: text('decline_reason'),
     signedIp: text('signed_ip'),
     signedUserAgent: text('signed_user_agent'),
+    /** The saved contact this recipient was chosen from (migration 0042). Name and email stay as sent. */
+    contactId: uuid('contact_id'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [

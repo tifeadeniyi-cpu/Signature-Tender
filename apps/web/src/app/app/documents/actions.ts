@@ -3,6 +3,8 @@ import { kickWebhooks } from '@/lib/webhooks';
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import {
+  createContact,
+  searchContactsForPicker,
   updateDocumentDetails,
   saveRecipients,
   saveFields,
@@ -72,15 +74,54 @@ export async function saveDetailsAction(
 
 export async function saveRecipientsAction(
   documentId: string,
-  input: Recipients,
+  input: Recipients & {
+    recipients: (Recipients['recipients'][number] & { saveAsContact?: boolean })[];
+  },
 ): Promise<ActionState> {
   const meta = await requestMeta();
   const maxSigners = await getConfigValue(db(), 'limits.max_signers_per_request', 5);
-  return run(
+  const { membership } = await requireWorkspace();
+  let saved = 0;
+  const res = await run(
     documentId,
-    (actor) => saveRecipients(db(), actor, documentId, input, { maxSigners }, meta),
+    async (actor) => {
+      // "Save as contact": reuse an exact existing contact, otherwise add one (source: signing).
+      const recipients = [];
+      for (const { saveAsContact, ...r } of input.recipients) {
+        let contactId = r.contactId ?? null;
+        if (saveAsContact && !contactId) {
+          const exact = (
+            await searchContactsForPicker(db(), actor, membership.workspace.id, r.email)
+          ).find((c) => c.exact);
+          if (exact) contactId = exact.id;
+          else {
+            const c = await createContact(
+              db(),
+              actor,
+              membership.workspace.id,
+              { name: r.name, email: r.email, source: 'signing_recipient' },
+              meta,
+            ).catch(() => null);
+            if (c) {
+              contactId = c.id;
+              saved++;
+            }
+          }
+        }
+        recipients.push({ ...r, contactId });
+      }
+      await saveRecipients(db(), actor, documentId, { ...input, recipients }, { maxSigners }, meta);
+    },
     'Recipients saved.',
   );
+  if (res?.ok && saved) {
+    revalidatePath('/app/contacts');
+    return {
+      ok: true,
+      message: `Recipients saved. ${saved} new contact${saved === 1 ? '' : 's'} added.`,
+    };
+  }
+  return res;
 }
 
 export async function saveFieldsAction(documentId: string, input: Fields): Promise<ActionState> {

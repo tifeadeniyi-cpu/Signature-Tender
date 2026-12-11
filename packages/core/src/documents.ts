@@ -131,6 +131,8 @@ export const recipientInputSchema = z.object({
   role: z.enum(schema.recipientRole.enumValues),
   signingOrder: z.number().int().min(1).max(50),
   authMethod: z.enum(schema.recipientAuth.enumValues).default('email_link'),
+  /** The saved contact this person was picked from, if any. */
+  contactId: z.string().uuid().nullish(),
 });
 
 const fraction = z.number().min(0).max(1);
@@ -432,6 +434,23 @@ export async function saveRecipients(
   }
   await withActor(db, actor, async (tx) => {
     const { workspaceId } = await beginEdit(tx, documentId);
+    // A contact link is kept only for contacts this person can see in this workspace (RLS).
+    const wanted = [...new Set(recipients.map((r) => r.contactId).filter(Boolean))] as string[];
+    const visible = new Set(
+      wanted.length
+        ? (
+            await tx
+              .select({ id: schema.contacts.id })
+              .from(schema.contacts)
+              .where(
+                and(
+                  inArray(schema.contacts.id, wanted),
+                  eq(schema.contacts.workspaceId, workspaceId),
+                ),
+              )
+          ).map((c) => c.id)
+        : [],
+    );
     const existing = await tx
       .select({ id: schema.documentRecipients.id })
       .from(schema.documentRecipients)
@@ -460,6 +479,7 @@ export async function saveRecipients(
         signingOrder: input.signingOrderEnabled ? r.signingOrder : 1,
         authMethod: r.authMethod,
         colorIndex: i % 8,
+        contactId: r.contactId && visible.has(r.contactId) ? r.contactId : null,
       };
       if (r.id && existing.some((e) => e.id === r.id)) {
         await tx

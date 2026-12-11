@@ -489,10 +489,18 @@ export async function sendForSignature(
               ? 'email_code'
               : r.authMethod,
           colorIndex: r.colorIndex,
+          contactId: r.contactId,
         })
         .returning();
       idMap.set(r.id, row!.id);
       inserted.push(row!);
+    }
+    // Contact activity for linked recipients the sender can see (others are skipped quietly).
+    for (const r of recipients.filter((r) => r.contactId)) {
+      await tx.execute(sql`
+        insert into contact_activity (contact_id, actor_user_id, event, related_type, related_id, detail)
+        select c.id, ${actor.userId}, 'signing_invitation_sent', 'signing_request', ${requestId}, ${doc.title}
+        from contacts c where c.id = ${r.contactId}::uuid`);
     }
     // Mark matching address book entries as recently used (never grants them anything).
     await tx.execute(

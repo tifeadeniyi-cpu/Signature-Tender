@@ -150,6 +150,8 @@ export const documentRecipients = pgTable(
     authMethod: recipientAuth('auth_method').notNull().default('email_link'),
     /** Display colour index for field placement (spec Part 11 recipient colour coding). */
     colorIndex: integer('color_index').notNull().default(0),
+    /** The saved contact this recipient was chosen from (migration 0042). */
+    contactId: uuid('contact_id'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
