@@ -45,7 +45,7 @@ Other gaps found:
 - `WEBHOOK_SECRETS_KEY` is set for Production only, so outgoing integration webhooks cannot be
   configured on staging.
 - The staging branch has an open pull request into `main` (#55). **Merging it would ship this
-  module's code and run migration `0039_document_tools` on production.** The flags would stay off
+  module's code and run migration `0040_document_tools` on production.** The flags would stay off
   there, but the founder must approve before that PR is merged.
 
 ## Production safety
@@ -92,7 +92,7 @@ Do not upload real customer documents to staging.
 
 ## Migrations
 
-`0039_document_tools.sql` adds both tables and their row-level security. Its number skips 0037 and
+`0040_document_tools.sql` adds both tables and their row-level security. Its number skips 0037 and
 0038, which open pull requests already use. If those merge into the staging branch later with an
 older journal timestamp, the build stops with "Migrations were skipped"; re-date their journal
 entries after this one (see `migrations.md`).

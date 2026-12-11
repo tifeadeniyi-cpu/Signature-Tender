@@ -393,3 +393,123 @@ export const APP_CONFIG = [
     description: 'Support contact shown in the app',
   },
 ] as const;
+
+/**
+ * Pricing regions (affordability bands) from the global price book. `adjustmentBps` is the share
+ * of the U.S. reference price. A band only proposes drafts; nothing is published from it.
+ */
+export const PRICING_REGIONS = [
+  {
+    code: 'standard',
+    name: 'Standard markets',
+    description: '100% of the U.S. reference price.',
+    adjustmentBps: 10000,
+  },
+  {
+    code: 'moderate_pilot',
+    name: 'Moderately adjusted markets (pilot)',
+    description: '90% of the U.S. reference price. A pricing experiment, not demand research.',
+    adjustmentBps: 9000,
+  },
+  {
+    code: 'affordability_pilot',
+    name: 'Affordability-focused markets (pilot)',
+    description: '85% of the U.S. reference price. A pricing experiment, not demand research.',
+    adjustmentBps: 8500,
+  },
+] as const;
+
+/**
+ * The approved U.S. rebaseline (December 2026), loaded as global USD drafts awaiting approval.
+ * Amounts in cents. Publishing them is a separate, approved step in Founder Admin.
+ */
+export const REBASELINE_US_DRAFTS = [
+  { productCode: 'single_request', unitAmount: 199, credits: 1 },
+  { productCode: 'bundle_5', unitAmount: 849, credits: 5 },
+  { productCode: 'bundle_10', unitAmount: 1499, credits: 10 },
+  { productCode: 'bundle_25', unitAmount: 2999, credits: 25 },
+  { productCode: 'bundle_100', unitAmount: 9999, credits: 100 },
+  {
+    productCode: 'plan:starter:month',
+    unitAmount: 899,
+    includedRequests: 10,
+    overageAmount: 99,
+    billingInterval: 'month',
+  },
+  {
+    productCode: 'plan:business:month',
+    unitAmount: 2299,
+    includedRequests: 35,
+    overageAmount: 79,
+    billingInterval: 'month',
+  },
+  {
+    productCode: 'plan:team:month',
+    unitAmount: 4999,
+    includedRequests: 90,
+    overageAmount: 69,
+    billingInterval: 'month',
+  },
+  {
+    productCode: 'plan:starter:year',
+    unitAmount: 9199,
+    includedRequests: 10,
+    overageAmount: 99,
+    billingInterval: 'year',
+  },
+  {
+    productCode: 'plan:business:year',
+    unitAmount: 23499,
+    includedRequests: 35,
+    overageAmount: 79,
+    billingInterval: 'year',
+  },
+  {
+    productCode: 'plan:team:year',
+    unitAmount: 50999,
+    includedRequests: 90,
+    overageAmount: 69,
+    billingInterval: 'year',
+  },
+  { productCode: 'studio_design', unitAmount: 99 },
+] as const;
+
+export const PRICING_CONFIG = [
+  {
+    key: 'pricing.adaptive_pricing',
+    value: { enabled: false },
+    description:
+      'Set to true only after staff confirm Stripe Adaptive Pricing is switched on for the account. Markets also need adaptive_pricing = yes.',
+  },
+  {
+    key: 'pricing.local_checkout',
+    value: { enabled: false },
+    description:
+      'Set to true once checkout charges approved local-currency prices. Until then, non-dollar markets cannot be opened for checkout.',
+  },
+  {
+    key: 'pricing.approval',
+    value: { twoPerson: false },
+    description:
+      'Price approval rules. twoPerson: a different staff member must approve a price before it can be published.',
+  },
+  {
+    key: 'billing.grandfathering',
+    value: { mode: 'retain_until_authorized' },
+    description:
+      'How existing subscribers are treated when a plan price changes. retain_until_authorized keeps their saved terms until an approved migration.',
+  },
+  {
+    key: 'pricing.margin_policy',
+    value: {
+      targetMarginBps: 7000,
+      minimumMarginBps: 5000,
+      maxRegionalDiscountBps: 3000,
+      maxProcessingCostBps: 2500,
+      estimatedRequestCostCents: { low: 15, high: 25, measured: false },
+      card: { percentBps: 290, fixedCents: 30, source: 'stripe.com/pricing, U.S. domestic cards' },
+    },
+    description:
+      'Margin safeguards for pricing analysis. Request cost is a planning assumption until measured.',
+  },
+] as const;

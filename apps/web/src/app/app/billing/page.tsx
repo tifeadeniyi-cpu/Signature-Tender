@@ -10,6 +10,7 @@ import {
   reconcileCredits,
 } from '@st/core';
 import { db } from '@/lib/db';
+import { getVisitorCountry } from '@/lib/market';
 import { requireWorkspace } from '@/lib/session';
 import { paymentsAvailable } from '@/lib/billing';
 import { stripeLiveMode } from '@/lib/stripe';
@@ -78,7 +79,7 @@ export default async function BillingPage({
 
   let o: Awaited<ReturnType<typeof getBillingOverview>>;
   try {
-    o = await getBillingOverview(db(), actor, workspaceId);
+    o = await getBillingOverview(db(), actor, workspaceId, (await getVisitorCountry()).country);
   } catch (err) {
     if (err instanceof AppError && err.code === 'forbidden') {
       return (
