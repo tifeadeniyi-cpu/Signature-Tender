@@ -29,7 +29,10 @@ function build() {
   const isProd = e.APP_ENV === 'production' || e.APP_ENV === 'staging';
   // Staging only: new accounts are verified automatically so testers can sign up without
   // reading email. Production (and development and test) always require a verified email.
-  const skipVerification = e.APP_ENV === 'staging';
+  // Both checks are needed: every Vercel preview runs as APP_ENV=staging, but the flag is set only
+  // on the staging branch, which has its own database.
+  const skipVerification =
+    e.APP_ENV === 'staging' && process.env.STAGING_SKIP_EMAIL_VERIFICATION === 'true';
   const socialProviders = socialProvidersConfig();
   return betterAuth({
     appName: 'Signature Tender',
