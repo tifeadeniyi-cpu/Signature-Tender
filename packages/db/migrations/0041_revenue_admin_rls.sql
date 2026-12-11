@@ -192,8 +192,6 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
     coalesce(s.purchased_at, s.created_at), s.created_at, s.updated_at,
     s.stripe_payment_intent_id, NULL, s.stripe_checkout_session_id
   FROM signature_purchases s
-  -- Free (complimentary) unlocks move no money: not a sale, order or paying customer.
-  WHERE s.payment_provider <> 'complimentary'
 $$;
 --> statement-breakpoint
 
@@ -902,7 +900,7 @@ BEGIN
   act AS (SELECT ba.plan_code FROM billing_accounts ba WHERE ba.stripe_subscription_id IS NOT NULL AND ba.subscription_status IN ('active', 'past_due', 'trialing')),
   start_set AS (SELECT workspace_id FROM st_rev_active_subs_at(p_from)),
   end_set AS (SELECT workspace_id FROM st_rev_active_subs_at(p_to)),
-  studio AS (SELECT owner_user_id, count(*) AS n FROM signature_purchases WHERE payment_status IN ('paid', 'refunded', 'disputed') AND payment_provider <> 'complimentary' GROUP BY 1)
+  studio AS (SELECT owner_user_id, count(*) AS n FROM signature_purchases WHERE payment_status IN ('paid', 'refunded', 'disputed') GROUP BY 1)
   SELECT jsonb_build_object(
     'currency', cur,
     'm', (SELECT jsonb_object_agg(m.w, to_jsonb(m) - 'w') FROM m),
