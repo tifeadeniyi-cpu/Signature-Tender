@@ -15,6 +15,7 @@ import { sql } from 'drizzle-orm';
 import { user } from './auth';
 import { workspaces } from './tenancy';
 import { signingRequests } from './signing';
+import { priceVersions } from './pricing';
 
 /**
  * Billing for one workspace. Stripe holds card details; this row only links the workspace to its
@@ -39,6 +40,16 @@ export const billingAccounts = pgTable(
     cardBrand: text('card_brand'),
     cardLast4: text('card_last4'),
     cardSavedAt: timestamp('card_saved_at', { withTimezone: true }),
+    /**
+     * The plan terms this subscription started on (allowance, overage price). Renewals read these,
+     * not the live plan row, so a later price change never alters an existing subscriber's terms
+     * until an authorized migration moves them.
+     */
+    /** The billing country the customer chose (ISO2). Prices are shown for it; checkout confirms it. */
+    billingCountry: text('billing_country'),
+    planPriceVersionId: uuid('plan_price_version_id').references(() => priceVersions.id, {
+      onDelete: 'restrict',
+    }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -87,6 +98,11 @@ export const payments = pgTable(
     stripePaymentIntentId: text('stripe_payment_intent_id'),
     stripeInvoiceId: text('stripe_invoice_id'),
     failureReason: text('failure_reason'),
+    /** The price version this payment was charged at, and the billing country the buyer confirmed. */
+    priceVersionId: uuid('price_version_id').references(() => priceVersions.id, {
+      onDelete: 'restrict',
+    }),
+    billingCountry: text('billing_country'),
     createdBy: text('created_by').references(() => user.id, { onDelete: 'restrict' }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     paidAt: timestamp('paid_at', { withTimezone: true }),

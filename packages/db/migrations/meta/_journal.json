@@ -253,6 +253,20 @@
       "when": 1794719516123,
       "tag": "0036_security_prompt",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1797013114397,
+      "tag": "0037_global_pricing",
+      "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1797013115397,
+      "tag": "0038_global_pricing_rls",
+      "breakpoints": true
     }
   ]
 }
