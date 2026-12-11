@@ -6,6 +6,9 @@ import { CountrySelector } from '@/components/pricing/country-selector';
 import { PricingStrip } from '@/components/pricing-strip';
 import { JsonLd } from '@/components/json-ld';
 import { absoluteUrl, faqJsonLd, pageMetadata } from '@/lib/seo';
+import { COUNTRY_CURRENCY } from '@st/core';
+import { PricingV2 } from '@/components/site/pricing-v2';
+import { getCreditProposal, getPublicToolStates, marketingV2Enabled } from '@/lib/marketing-v2';
 
 export const dynamic = 'force-dynamic';
 
@@ -13,9 +16,102 @@ const TITLE = 'E-Signature Pricing: Pay Per Document, No Subscription | Signatur
 const DESCRIPTION =
   'Simple electronic signature pricing. Pay per signing request, save with prepaid credit packs, or choose an optional monthly plan. Recipients always sign free.';
 
-export const metadata = pageMetadata({ title: TITLE, description: DESCRIPTION, path: '/pricing' });
+export async function generateMetadata() {
+  if (await marketingV2Enabled())
+    return pageMetadata({
+      title: 'Pricing: Pay Per Use, Document Credits and Business Plans | Signature Tender',
+      description:
+        'Pay once for a single document task, use reusable Document Credits across tools and eSignatures, or choose a business plan. Recipients always sign free.',
+      path: '/pricing',
+    });
+  return pageMetadata({ title: TITLE, description: DESCRIPTION, path: '/pricing' });
+}
+
+function pricingFaq(singlePrice: string | null, creditsExpire: boolean | null) {
+  return [
+    {
+      q: "What's the difference between Pay Per Use and Document Credits?",
+      a: 'Pay Per Use lets you pay for one eligible task at a time. Document Credits are a reusable balance you can apply to several supported services.',
+    },
+    {
+      q: 'How much is one Document Credit worth?',
+      a: 'One Document Credit has a $0.10 USD reference purchase value, or an approved local equivalent. It is a prepaid service unit, not cash, and cannot be redeemed for money.',
+    },
+    {
+      q: 'Can I use credits for both document tools and eSignatures?',
+      a: 'Yes, for eligible services. Signing credits you already have keep their original rules and stay separate from Document Credits.',
+    },
+    {
+      q: 'How many credits does each tool require?',
+      a: 'Each tool shows its credit cost before you confirm. The proposed standard costs are 10 to 20 credits per task; any page or size limits are shown first.',
+    },
+    {
+      q: 'Do credits expire?',
+      a:
+        creditsExpire === false
+          ? 'Purchased credits are planned not to expire, subject to final terms. Monthly plan credits follow the plan’s own terms.'
+          : 'Validity follows the terms shown at purchase. Monthly plan credits follow the plan’s own terms.',
+    },
+    {
+      q: 'Can I buy more credits later?',
+      a: 'Yes. You will be able to buy more packages from Billing & Credits whenever you need them.',
+    },
+    {
+      q: 'Do you offer plans for teams or organizations?',
+      a: 'Yes. Business plans add monthly credits and team features such as shared templates, roles and reporting.',
+    },
+    {
+      q: 'Can I upgrade my plan later?',
+      a: 'Yes, under the plan change and billing rules shown in Billing & Credits.',
+    },
+    {
+      q: 'Do people receiving my signing requests have to pay?',
+      a: 'No. Recipients sign from a secure email link and are never charged.',
+    },
+    {
+      q: 'Do I need a subscription to use Document Tools?',
+      a: `No. You can pay per task${singlePrice ? ` (sending one document for signature is ${singlePrice})` : ''} or use prepaid credits.`,
+    },
+  ];
+}
 
 export default async function PricingPage() {
+  if (await marketingV2Enabled()) {
+    const [{ prices, country, explicit, note }, markets, credits, states] = await Promise.all([
+      getLocalizedPricing(),
+      getSelectableMarkets(),
+      getCreditProposal(),
+      getPublicToolStates(),
+    ]);
+    const single = prices.find((p) => p.code === 'single_request');
+    const local = COUNTRY_CURRENCY[country] ?? 'USD';
+    const faq = pricingFaq(
+      single?.display ?? null,
+      credits ? credits.purchasedCreditsExpire : null,
+    );
+    return (
+      <>
+        <JsonLd data={{ '@context': 'https://schema.org', ...faqJsonLd(faq) }} />
+        <PricingV2
+          singlePrice={single?.display ?? null}
+          credits={credits}
+          toolStates={states}
+          currencyNote={
+            credits && local !== credits.currency
+              ? `Local ${local} prices for Document Credits are not approved yet, so ${credits.currency} reference prices are shown.`
+              : null
+          }
+          countrySelector={
+            <div>
+              <CountrySelector markets={markets} country={country} explicit={explicit} />
+              {note ? <p className="mt-2 text-center text-sm">{note}</p> : null}
+            </div>
+          }
+          faq={faq}
+        />
+      </>
+    );
+  }
   const [{ plans, prices, country, explicit, note }, markets] = await Promise.all([
     getLocalizedPricing(),
     getSelectableMarkets(),

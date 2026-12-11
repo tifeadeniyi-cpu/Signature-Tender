@@ -251,6 +251,13 @@ export const FEATURE_FLAGS = [
     environments: ['development', 'test', 'staging'],
   },
   {
+    key: 'marketing_v2_enabled',
+    description:
+      'Redesigned public homepage, pricing page, header and footer. Staging only until the founder approves.',
+    enabled: true,
+    environments: ['development', 'staging'],
+  },
+  {
     key: 'pdf_editor_enabled',
     description:
       'PDF editor: text, images, annotations, watermarks, page numbers, form filling. Not built yet.',
@@ -295,6 +302,74 @@ export const APP_CONFIG = [
     description: 'Maximum signers included in one signing request',
   },
   { key: 'limits.max_upload_mb', value: 25, description: 'Maximum PDF upload size in megabytes' },
+  {
+    key: 'document_credits.proposal',
+    value: {
+      status: 'proposed',
+      referenceCents: 10,
+      currency: 'USD',
+      packages: [
+        { credits: 100, amountCents: 1000, use: 'Occasional use' },
+        { credits: 250, amountCents: 2500, use: 'Regular use' },
+        { credits: 500, amountCents: 5000, use: 'Frequent use' },
+        { credits: 1000, amountCents: 10000, use: 'Higher volume' },
+      ],
+      usage: [
+        { tool: 'edit', label: 'Edit PDF', detail: 'add text, images, annotations', credits: 10 },
+        { tool: 'merge', label: 'Merge PDF', detail: 'combine files', credits: 10 },
+        { tool: 'split', label: 'Split PDF', detail: 'separate pages', credits: 10 },
+        { tool: 'compress', label: 'Compress PDF', detail: 'reduce file size', credits: 10 },
+        { tool: 'word-to-pdf', label: 'Convert File', detail: 'e.g. Word to PDF', credits: 10 },
+        { tool: 'fill', label: 'Fill PDF Forms', detail: '', credits: 10 },
+        { tool: 'protect', label: 'Protect PDF', detail: 'add a password', credits: 10 },
+        { tool: 'ocr', label: 'OCR & Scan', detail: 'make searchable', credits: 15 },
+        {
+          tool: 'send-for-signature',
+          label: 'Send for Signature',
+          detail: 'eSignature',
+          credits: 20,
+        },
+      ],
+      plans: [
+        {
+          code: 'starter',
+          name: 'Starter',
+          monthlyCents: 1499,
+          credits: 100,
+          users: 3,
+          features: [
+            'Send documents for signature',
+            'Use credits across eligible document tools',
+            'Up to 3 users',
+          ],
+        },
+        {
+          code: 'team',
+          name: 'Team',
+          monthlyCents: 2999,
+          credits: 300,
+          users: 10,
+          recommended: true,
+          features: ['Team collaboration', 'Shared templates and contacts', 'Up to 10 users'],
+        },
+        {
+          code: 'business',
+          name: 'Business',
+          monthlyCents: 5999,
+          credits: 1000,
+          users: 25,
+          features: [
+            'Advanced admin and permissions',
+            'Usage and activity reports',
+            'Up to 25 users',
+          ],
+        },
+      ],
+      purchasedCreditsExpire: false,
+    },
+    description:
+      'Proposed Document Credits model (packages, tool usage, business plans). Shown on staging pages only; nothing here can be bought until approved.',
+  },
   {
     key: 'document_tools.limits',
     value: { maxFiles: 20, maxTotalMb: 60, maxPages: 500, retentionHours: 24 },

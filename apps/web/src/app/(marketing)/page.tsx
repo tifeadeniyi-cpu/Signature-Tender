@@ -7,7 +7,15 @@ import { ButtonLink } from '@/components/ui/button';
 import { PricingStrip } from '@/components/pricing-strip';
 import { getStudioSettings } from '@st/core/studio/server';
 import { JsonLd } from '@/components/json-ld';
-import { absoluteUrl, pageMetadata } from '@/lib/seo';
+import { absoluteUrl, pageMetadata, faqJsonLd } from '@/lib/seo';
+import { HomeV2 } from '@/components/site/home-v2';
+import {
+  getCreditProposal,
+  getPublicToolStates,
+  marketingV2Enabled,
+  showDemoContent,
+} from '@/lib/marketing-v2';
+import { COUNTRY_CURRENCY } from '@st/core';
 
 export const dynamic = 'force-dynamic';
 
@@ -15,7 +23,16 @@ const TITLE = 'Electronic Signatures Without a Subscription | Signature Tender';
 const DESCRIPTION =
   'Sign and send PDFs online with Signature Tender. Add signers, place signature fields, track every step and pay per document. No subscription required.';
 
-export const metadata = pageMetadata({ title: TITLE, description: DESCRIPTION, path: '/' });
+export async function generateMetadata() {
+  if (await marketingV2Enabled())
+    return pageMetadata({
+      title: 'Edit, Prepare, Sign and Send Documents Online | Signature Tender',
+      description:
+        'Organize, compress and prepare PDFs, then send them for electronic signature. Pay per use or with Document Credits. No subscription required.',
+      path: '/',
+    });
+  return pageMetadata({ title: TITLE, description: DESCRIPTION, path: '/' });
+}
 
 /** Who sends with Signature Tender. Plain descriptions of what the product does today. */
 const USE_CASES = [
@@ -53,7 +70,75 @@ const STEPS = [
   { icon: Send, title: 'Send', body: 'Pay once and send for signature in minutes.' },
 ];
 
+/** Homepage FAQ for the redesigned site. Answers describe current policy only. */
+function homeFaq(singlePrice: string | null) {
+  return [
+    {
+      q: 'What is Signature Tender?',
+      a: 'An online platform to prepare documents and get them signed. Upload a PDF, use document tools to organize or compress it, then send it to others for electronic signature and download the completed copy with its audit certificate.',
+    },
+    {
+      q: 'How do Document Credits work?',
+      a: 'Document Credits are a reusable balance you will be able to apply to eligible tools and eSignature services. Each tool shows its credit cost before you confirm. Document Credits are being introduced now; your existing signing credits keep working as they do today.',
+    },
+    {
+      q: 'Can I use credits for both document tools and eSignatures?',
+      a: 'Document Credits are designed for both. Signing credits you already have stay separate and are used only for signing requests; they are never converted without your agreement.',
+    },
+    {
+      q: 'Is my data secure?',
+      a: 'Documents are stored privately, every download is checked against its integrity hash, recipients use private links, and each signing has an audit trail. Working files from document tools are removed after 24 hours unless you save them.',
+    },
+    {
+      q: 'Do you offer plans for teams and businesses?',
+      a: 'Yes. Teams can share a workspace with roles, templates and contacts. See the pricing page for current plans.',
+    },
+    {
+      q: 'Can I pay for just one task?',
+      a: `Yes. You can pay for a single signing request${singlePrice ? ` (${singlePrice})` : ''} without a subscription.`,
+    },
+    {
+      q: 'Can I purchase more credits later?',
+      a: 'Yes. You can buy more whenever you need them from Billing & Credits.',
+    },
+    {
+      q: 'Do recipients need to pay to sign documents?',
+      a: 'No. Recipients sign from a secure email link without an account and never pay.',
+    },
+    {
+      q: 'What happens to my document after processing?',
+      a: 'Your original is never changed. A processed result is kept for 24 hours unless you save it to Documents, where your workspace retention settings apply. Completed signed documents are never edited.',
+    },
+    {
+      q: 'Can I use Signature Tender internationally?',
+      a: 'Yes, signing works anywhere you can open a web page. Prices are shown in your local currency where an approved local price exists; otherwise in US dollars.',
+    },
+  ];
+}
+
 export default async function HomePage() {
+  if (await marketingV2Enabled()) {
+    const [{ prices, country }, states, credits] = await Promise.all([
+      getLocalizedPricing(),
+      getPublicToolStates(),
+      getCreditProposal(),
+    ]);
+    const single = prices.find((p) => p.code === 'single_request');
+    const faq = homeFaq(single?.display ?? null);
+    return (
+      <>
+        <JsonLd data={{ '@context': 'https://schema.org', ...faqJsonLd(faq) }} />
+        <HomeV2
+          toolStates={states}
+          singlePrice={single?.display ?? null}
+          credits={credits}
+          localCurrency={COUNTRY_CURRENCY[country] ?? 'USD'}
+          showDemo={showDemoContent()}
+          faq={faq}
+        />
+      </>
+    );
+  }
   const [{ prices }, studio] = await Promise.all([getLocalizedPricing(), getStudioSettings(db())]);
   const single = prices.find((p) => p.code === 'single_request');
   const jsonLd = {
