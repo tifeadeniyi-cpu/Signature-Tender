@@ -13,6 +13,7 @@ import { recordAudit } from './audit';
 import { getConfigValue } from './config';
 import { reverseReferralForPayment, type ReferralNotice } from './referrals';
 import { activeGlobalVersionId, planTermsFor } from './pricing';
+import { resolveCheckoutPrice } from './pricing-engine-db';
 
 /**
  * Billing and credits (spec Part 3). One signing request costs one credit. Credits come from
@@ -390,7 +391,13 @@ export async function hasPaidSelfSign(tx: Tx, requestId: string) {
 // ---------------------------------------------------------------------------------------------
 // Overview for the Billing & Credits page
 
-export async function getBillingOverview(db: Database, actor: ActorContext, workspaceId: string) {
+export async function getBillingOverview(
+  db: Database,
+  actor: ActorContext,
+  workspaceId: string,
+  /** The country the visitor is shopping from; the workspace's billing country wins. */
+  shopCountry: string | null = null,
+) {
   if (!uuid.safeParse(workspaceId).success) throw new AppError('not_found', 'Workspace not found');
   return withActor(db, actor, async (tx) => {
     const canManage = await permitted(tx, workspaceId, 'billing.manage');
@@ -490,6 +497,35 @@ export async function getBillingOverview(db: Database, actor: ActorContext, work
       };
     }
 
+    // Show the same prices checkout will charge: approved local prices where they apply.
+    const country =
+      acct?.billingCountry ?? (shopCountry && /^[A-Z]{2}$/.test(shopCountry) ? shopCountry : null);
+    const safeLocal = (code: string) => localPrice(tx, acct, code, country).catch(() => null);
+    const localPrices = await Promise.all(
+      prices.map(async (p) => {
+        const l = await safeLocal(p.code);
+        return l ? { ...p, amountCents: l.amountCents, currency: l.currency } : p;
+      }),
+    );
+    const localPlans = await Promise.all(
+      plans.map(async (p) => {
+        if (isSubscribed || p.isCustom || !p.monthlyPriceCents) return p;
+        const l = await safeLocal(`plan:${p.code}:month`);
+        if (!l) return p;
+        const [v] = await tx
+          .select({ overage: schema.priceVersions.overageAmount })
+          .from(schema.priceVersions)
+          .where(eq(schema.priceVersions.id, l.priceVersionId));
+        return {
+          ...p,
+          monthlyPriceCents: l.amountCents,
+          overagePriceCents: v?.overage ?? p.overagePriceCents,
+          currency: l.currency,
+        };
+      }),
+    );
+    const localSingle = requestPrice.source === 'single' ? await safeLocal('single_request') : null;
+    const localRequest = localSingle ? { ...requestPrice, ...localSingle } : requestPrice;
     return {
       canManage,
       complimentary: balances.unlimited,
@@ -504,9 +540,10 @@ export async function getBillingOverview(db: Database, actor: ActorContext, work
         : null,
       isSubscribed,
       plan,
-      plans,
-      prices,
-      requestPrice,
+      plans: localPlans,
+      prices: localPrices,
+      requestPrice: localRequest,
+      billingCountry: country,
       balances,
       referral: {
         earned: referralTotals?.earned ?? 0,
@@ -557,11 +594,69 @@ export async function reconcileCredits(db: Database, actor: ActorContext, worksp
 // ---------------------------------------------------------------------------------------------
 // Starting a checkout (signed-in billing manager)
 
+/**
+ * The country the customer is shopping from, as shown on the page (their saved choice or the
+ * hosting edge's country). It only chooses between approved price lists; amounts always come
+ * from the database. A workspace's saved billing country wins over it.
+ */
+const shopCountry = z
+  .string()
+  .regex(/^[A-Z]{2}$/)
+  .optional();
 export const checkoutInput = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('credits'), priceCode: z.string().min(1).max(64) }),
-  z.object({ kind: z.literal('request'), requestId: uuid }),
-  z.object({ kind: z.literal('subscription'), planCode: z.string().min(1).max(64) }),
+  z.object({
+    kind: z.literal('credits'),
+    priceCode: z.string().min(1).max(64),
+    countryCode: shopCountry,
+  }),
+  z.object({ kind: z.literal('request'), requestId: uuid, countryCode: shopCountry }),
+  z.object({
+    kind: z.literal('subscription'),
+    planCode: z.string().min(1).max(64),
+    countryCode: shopCountry,
+  }),
 ]);
+
+interface LocalPrice {
+  amountCents: number;
+  currency: string;
+  priceVersionId: string;
+}
+
+/**
+ * The approved local price for a product, or null to charge the U.S. dollar price. Local
+ * prices apply only once local-currency checkout is switched on (pricing.local_checkout) and
+ * the market is open for checkout. A disabled market cannot buy at all. A workspace with a
+ * subscription keeps paying in its subscription's currency, because Stripe ties a customer's
+ * invoices to one currency.
+ */
+async function localPrice(
+  tx: Tx,
+  acct: { planPriceVersionId: string | null } | null | undefined,
+  productCode: string,
+  countryCode: string | null,
+): Promise<LocalPrice | null> {
+  if (!countryCode || countryCode === 'US') return null;
+  const r = await resolveCheckoutPrice(tx, { productCode, countryCode });
+  if (r.mode === 'unavailable')
+    throw new AppError('conflict', r.reason ?? 'Purchases are not available in your country.');
+  if ((r.mode !== 'country' && r.mode !== 'regional') || !r.purchasable || !r.priceVersionId)
+    return null;
+  const cfg = await getConfigValue<{ enabled?: boolean }>(
+    tx as unknown as Database,
+    'pricing.local_checkout',
+    { enabled: false },
+  );
+  if (!cfg.enabled) return null;
+  if (acct?.planPriceVersionId) {
+    const [sub] = await tx
+      .select({ currency: schema.priceVersions.currency })
+      .from(schema.priceVersions)
+      .where(eq(schema.priceVersions.id, acct.planPriceVersionId));
+    if (sub && sub.currency !== r.currency) return null;
+  }
+  return { amountCents: r.unitAmount, currency: r.currency, priceVersionId: r.priceVersionId };
+}
 export type CheckoutInput = z.infer<typeof checkoutInput>;
 
 export interface CheckoutPlan {
@@ -599,6 +694,7 @@ export async function beginCheckout(
     if (await isComplimentary(tx, workspaceId))
       throw new AppError('conflict', 'This workspace signs for free, so there is nothing to pay.');
     const acct = await accountRow(tx, workspaceId);
+    const country = acct?.billingCountry ?? input.countryCode ?? null;
     const [ws] = await tx
       .select({ name: schema.workspaces.name })
       .from(schema.workspaces)
@@ -619,11 +715,12 @@ export async function beginCheckout(
         .from(schema.prices)
         .where(and(eq(schema.prices.code, input.priceCode), eq(schema.prices.active, true)));
       if (!price) throw new AppError('invalid', 'That credit pack is not available.');
+      const local = await localPrice(tx, acct, price.code, country);
       plan = {
         name: `Signature Tender: ${price.name}`,
         description: `${price.credits} signing request credit${price.credits === 1 ? '' : 's'}. Purchased credits do not expire.`,
-        amountCents: price.amountCents,
-        currency: price.currency,
+        amountCents: local?.amountCents ?? price.amountCents,
+        currency: local?.currency ?? price.currency,
       };
       values = {
         workspaceId,
@@ -631,9 +728,12 @@ export async function beginCheckout(
         description: price.name,
         priceCode: price.code,
         credits: price.credits,
-        amountCents: price.amountCents,
-        currency: price.currency,
-        priceVersionId: await activeGlobalVersionId(tx, price.code, price.currency.toUpperCase()),
+        amountCents: local?.amountCents ?? price.amountCents,
+        currency: local?.currency ?? price.currency,
+        priceVersionId:
+          local?.priceVersionId ??
+          (await activeGlobalVersionId(tx, price.code, price.currency.toUpperCase())),
+        billingCountry: country,
         createdBy: actor.userId,
       };
     } else if (input.kind === 'request') {
@@ -653,7 +753,12 @@ export async function beginCheckout(
         throw new AppError('forbidden', 'Your role does not allow sending this document.');
       // Signing your own document is a flat fee that never buys or uses a credit.
       const self = await isSelfSignRequest(tx, req.id);
-      const price = self ? await selfSignPrice(tx) : await priceForOneRequest(tx, workspaceId);
+      const base = self ? await selfSignPrice(tx) : await priceForOneRequest(tx, workspaceId);
+      const local =
+        !self && base.source === 'single'
+          ? await localPrice(tx, acct, 'single_request', country)
+          : null;
+      const price = local ? { ...base, ...local } : base;
       documentId = req.documentId;
       plan = self
         ? {
@@ -685,6 +790,7 @@ export async function beginCheckout(
         requestId: req.id,
         dispatchAs: req.sentBy,
         priceVersionId: self ? null : (price.priceVersionId ?? null),
+        billingCountry: country,
         createdBy: actor.userId,
       };
     } else {
@@ -705,11 +811,12 @@ export async function beginCheckout(
           'This workspace already has a subscription. Change plans instead.',
         );
       mode = 'subscription';
+      const local = await localPrice(tx, acct, `plan:${p.code}:month`, country);
       plan = {
         name: `Signature Tender ${p.name}`,
         description: `${p.includedRequests} signing requests each month. Additional requests are charged per request.`,
-        amountCents: p.monthlyPriceCents,
-        currency: p.currency,
+        amountCents: local?.amountCents ?? p.monthlyPriceCents,
+        currency: local?.currency ?? p.currency,
       };
       values = {
         workspaceId,
@@ -717,13 +824,12 @@ export async function beginCheckout(
         description: `${p.name} plan, first month`,
         planCode: p.code,
         credits: 0,
-        amountCents: p.monthlyPriceCents,
-        currency: p.currency,
-        priceVersionId: await activeGlobalVersionId(
-          tx,
-          `plan:${p.code}:month`,
-          p.currency.toUpperCase(),
-        ),
+        amountCents: local?.amountCents ?? p.monthlyPriceCents,
+        currency: local?.currency ?? p.currency,
+        priceVersionId:
+          local?.priceVersionId ??
+          (await activeGlobalVersionId(tx, `plan:${p.code}:month`, p.currency.toUpperCase())),
+        billingCountry: country,
         createdBy: actor.userId,
       };
     }
@@ -851,14 +957,39 @@ export async function planChange(
     if (!to || to.isCustom || !to.monthlyPriceCents)
       throw new AppError('invalid', 'That plan cannot be chosen online.');
     const upgrade = (to.monthlyPriceCents ?? 0) > (from?.monthlyPriceCents ?? 0);
+    // A subscription stays in the currency it was bought in (Stripe requires it), so a
+    // local-currency subscription moves to the target plan's approved price in that currency.
+    let amountCents = to.monthlyPriceCents;
+    let currency = to.currency;
+    const [current] = acct!.planPriceVersionId
+      ? await tx
+          .select({ currency: schema.priceVersions.currency })
+          .from(schema.priceVersions)
+          .where(eq(schema.priceVersions.id, acct!.planPriceVersionId))
+      : [];
+    if (current && current.currency !== to.currency.toUpperCase()) {
+      const r = acct!.billingCountry
+        ? await resolveCheckoutPrice(tx, {
+            productCode: `plan:${to.code}:month`,
+            countryCode: acct!.billingCountry,
+          })
+        : null;
+      if (!r || r.currency !== current.currency || !['country', 'regional'].includes(r.mode))
+        throw new AppError(
+          'conflict',
+          `The ${to.name} plan has no approved ${current.currency} price yet. Contact support to change plans.`,
+        );
+      amountCents = r.unitAmount;
+      currency = r.currency;
+    }
     return {
       subscriptionId: acct!.stripeSubscriptionId!,
       upgrade,
       plan: {
         code: to.code,
         name: to.name,
-        amountCents: to.monthlyPriceCents,
-        currency: to.currency,
+        amountCents,
+        currency,
         includedRequests: to.includedRequests ?? 0,
       },
     };
@@ -1106,6 +1237,9 @@ export interface SubscriptionFacts {
   currentPeriodEnd: Date | null;
   cancelAtPeriodEnd: boolean;
   deleted: boolean;
+  /** The subscription's currency and monthly amount, to find the price version it runs on. */
+  currency?: string | null;
+  unitAmount?: number | null;
 }
 
 async function expireAllowance(tx: Tx, workspaceId: string, key: string) {
@@ -1122,6 +1256,35 @@ async function expireAllowance(tx: Tx, workspaceId: string, key: string) {
 }
 
 /** Mirrors a subscription created, changed, cancelled or ended in Stripe. */
+/**
+ * The plan price version a Stripe subscription was sold at, matched on plan, currency and
+ * monthly amount (a local-currency plan has its own version). Prefers the live version.
+ */
+async function versionForSubscription(
+  tx: Tx,
+  planCode: string,
+  f: SubscriptionFacts,
+): Promise<string | null> {
+  if (!f.currency || f.unitAmount == null) return null;
+  const [v] = await tx
+    .select({ id: schema.priceVersions.id })
+    .from(schema.priceVersions)
+    .where(
+      and(
+        eq(schema.priceVersions.productCode, `plan:${planCode}:month`),
+        eq(schema.priceVersions.currency, f.currency.toUpperCase()),
+        eq(schema.priceVersions.unitAmount, f.unitAmount),
+        inArray(schema.priceVersions.status, ['active', 'superseded']),
+      ),
+    )
+    .orderBy(
+      sql`${schema.priceVersions.status} = 'active' desc`,
+      desc(schema.priceVersions.effectiveStart),
+    )
+    .limit(1);
+  return v?.id ?? null;
+}
+
 export async function applySubscription(db: Database, f: SubscriptionFacts) {
   await withBillingSystem(db, async (tx) => {
     const [byCustomer] = await tx
@@ -1155,7 +1318,9 @@ export async function applySubscription(db: Database, f: SubscriptionFacts) {
       ? null
       : keepTerms
         ? byCustomer!.planPriceVersionId
-        : ((await planTermsFor(tx, null, nextPlan))?.versionId ?? null);
+        : ((await versionForSubscription(tx, nextPlan, f)) ??
+          (await planTermsFor(tx, null, nextPlan))?.versionId ??
+          null);
     await tx
       .insert(schema.billingAccounts)
       .values({ workspaceId, stripeCustomerId: f.customerId })

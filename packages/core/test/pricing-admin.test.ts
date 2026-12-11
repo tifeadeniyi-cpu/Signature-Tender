@@ -2,6 +2,10 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { sql } from 'drizzle-orm';
 import { createDb, schema } from '@st/db';
 import {
+  beginCheckout,
+  createWorkspace,
+  formatMoney,
+  getBillingOverview,
   getPricingWorkbook,
   listPricingHistory,
   localizedCatalog,
@@ -127,5 +131,54 @@ describe('Founder Admin price workbook', () => {
       ]),
     );
     await expect(listPricingHistory(db, { userId: customer })).rejects.toThrow(/staff/);
+  });
+
+  it('charges the approved local price once local checkout is on and the market is open', async () => {
+    // The TOP per-request price released above (4.50) is active.
+    await owner_.db.execute(
+      sql`update pricing_markets set status = 'pending_verification' where country_code = ${CC}`,
+    );
+    const ws = (await createWorkspace(db, { userId: customer }, { name: 'Tonga shop' })).id;
+    const buy = () =>
+      beginCheckout(db, { userId: customer }, ws, {
+        kind: 'credits',
+        priceCode: 'single_request',
+        countryCode: CC,
+      });
+    // Market not open: dollars.
+    expect((await buy()).lineItem.currency.toUpperCase()).toBe('USD');
+
+    // Market open but local checkout switched off: dollars.
+    await owner_.db.execute(
+      sql`update pricing_markets set status = 'checkout_enabled' where country_code = ${CC}`,
+    );
+    expect((await buy()).lineItem.currency.toUpperCase()).toBe('USD');
+
+    await owner_.db.execute(sql`insert into app_config (key, value) values
+      ('pricing.local_checkout', '{"enabled": true}'::jsonb)
+      on conflict (key) do update set value = excluded.value`);
+    try {
+      const plan = await buy();
+      expect(plan.lineItem).toMatchObject({ amountCents: 450, currency: 'TOP' });
+      const [pay] = await owner_.db.execute(
+        sql`select amount_cents, currency, billing_country, price_version_id from payments where id = ${plan.paymentId}`,
+      );
+      expect(pay).toMatchObject({ amount_cents: 450, currency: 'TOP', billing_country: CC });
+      expect(pay!.price_version_id).toBeTruthy();
+      // The billing page shows the same price.
+      const o = await getBillingOverview(db, { userId: customer }, ws, CC);
+      const single = o.prices.find((p) => p.code === 'single_request')!;
+      expect(formatMoney(single.amountCents, single.currency)).toMatch(/4\.50/);
+      expect(single.currency).toBe('TOP');
+
+      // A disabled market cannot buy.
+      await owner_.db.execute(
+        sql`update pricing_markets set status = 'disabled' where country_code = ${CC}`,
+      );
+      await expect(buy()).rejects.toThrow(/not available/);
+    } finally {
+      await owner_.db.execute(sql`update app_config set value = '{"enabled": false}'::jsonb
+        where key = 'pricing.local_checkout'`);
+    }
   });
 });
