@@ -18,6 +18,7 @@ import {
   getCheckoutStatus,
   getCreditOffers,
   getCreditSummary,
+  recordUpsellImpression,
   reconcileCredits,
   requestOptionOf,
   MemoryStorage,

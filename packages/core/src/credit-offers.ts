@@ -2,6 +2,9 @@ import { and, asc, eq, gt, sql } from 'drizzle-orm';
 import { schema, withActor, type ActorContext, type Database, type Tx } from '@st/db';
 import { bundleSavingsPercent } from './config';
 import { getBalances, priceForOneRequest, type RequestPrice } from './billing';
+import { recordAudit } from './audit';
+import { callAdminReport } from './admin-analytics';
+import type { Period } from './period';
 
 /**
  * What a workspace can buy right now: one signing request, and the prepaid credit packs.
@@ -164,4 +167,59 @@ export async function getCreditOffers(
   workspaceId: string,
 ): Promise<CreditOffers> {
   return withActor(db, actor, (tx) => loadCreditOffers(tx, workspaceId));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Upsell analytics (aggregate only; no document content)
+
+/**
+ * Records that the "Ready to Send Your Document?" choice was shown for a request, once per
+ * request. The event carries only the request id (shown to staff as an opaque reference).
+ */
+export async function recordUpsellImpression(
+  db: Database,
+  actor: ActorContext,
+  workspaceId: string,
+  requestId: string,
+): Promise<void> {
+  await withActor(db, actor, async (tx) => {
+    const [seen] = (await tx.execute(
+      sql`select 1 as x from audit_events where workspace_id = ${workspaceId}::uuid
+          and action = 'billing.credit_upsell_shown' and target_id = ${requestId} limit 1`,
+    )) as unknown as { x: number }[];
+    if (seen) return;
+    await recordAudit(tx, {
+      workspaceId,
+      actorUserId: actor.userId,
+      action: 'billing.credit_upsell_shown',
+      targetType: 'signing_request',
+      targetId: requestId,
+      metadata: {},
+    });
+  });
+}
+
+export interface CreditUpsellReport {
+  impressions: number;
+  ppr_checkouts_started: number;
+  ppr_checkouts_paid: number;
+  selections: Partial<Record<RequestOption, number>>;
+  paid_by_option: Partial<Record<RequestOption, number>>;
+  additional_credit_purchases: number;
+  package_request_purchases: number;
+  standalone_credit_purchases: number;
+  credit_checkouts_started: number;
+  aov: { currency: string; cents: number; orders: number }[];
+  revenue_by_package: { code: string; currency: string; orders: number; cents: number }[];
+  credits_redeemed: number;
+  repeat_buyers: number;
+}
+
+/** Founder Admin: credit upsell and credit purchase reporting for a period (revenue.view). */
+export function getCreditUpsellReport(
+  db: Database,
+  actor: ActorContext,
+  p: Period,
+): Promise<CreditUpsellReport> {
+  return callAdminReport<CreditUpsellReport>(db, actor, 'st_admin_credit_upsell', p);
 }

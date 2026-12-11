@@ -75,12 +75,16 @@ test('pay for the request and add 10 credits in one checkout', async ({ page }) 
   await page.getByRole('radio', { name: /Add 10 credits/ }).check();
   await expect(page.getByText('Subtotal')).toBeVisible();
   await expect(page.getByText('$25.98').first()).toBeVisible();
-  await expect(page.getByText(/you'll have 10 purchased credits for future documents/)).toBeVisible();
+  await expect(
+    page.getByText(/you'll have 10 purchased credits for future documents/),
+  ).toBeVisible();
   await shot(page, '02-request-plus-10');
 
   await page.getByRole('button', { name: /Continue to secure checkout · \$25\.98/ }).click();
   // Stripe receives two line items whose total matches what the customer saw.
-  await expect(page.getByText('Signature Tender: signing request: 2.99', { exact: true })).toBeVisible();
+  await expect(
+    page.getByText('Signature Tender: signing request: 2.99', { exact: true }),
+  ).toBeVisible();
   await expect(
     page.getByText('Signature Tender: 10 signing credits: 22.99', { exact: true }),
   ).toBeVisible();
@@ -116,7 +120,9 @@ test('buy a pack and use one credit now, without paying for the request separate
   await expect(page.getByRole('radio', { name: /^5 credits/ })).toBeChecked();
   await page.getByRole('radio', { name: /^10 credits/ }).check();
   await expect(
-    page.getByText(/Your current request will use 1 of your 10 purchased credits\. You.ll have 9 remaining\./),
+    page.getByText(
+      /Your current request will use 1 of your 10 purchased credits\. You.ll have 9 remaining\./,
+    ),
   ).toBeVisible();
   await expect(page.getByText('Best value')).toBeVisible();
   await shot(page, '04-pack-use-one-now');
@@ -177,9 +183,9 @@ test('Buy Signing Credits modal opens from the header, closes without losing wor
   await shot(page, '05-buy-credits-modal');
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
-  await expect(
-    page.getByLabel('Search documents, contacts, templates and signatures'),
-  ).toHaveValue('lease');
+  await expect(page.getByLabel('Search documents, contacts, templates and signatures')).toHaveValue(
+    'lease',
+  );
 
   await page.getByRole('button', { name: 'Buy Credits' }).first().click();
   await dialog.getByText('25 credits', { exact: true }).click();

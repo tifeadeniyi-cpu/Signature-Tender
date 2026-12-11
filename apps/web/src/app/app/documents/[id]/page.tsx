@@ -14,6 +14,7 @@ import {
   getDocumentRecord,
   isSelfSignRecipients,
   getCreditOffers,
+  recordUpsellImpression,
 } from '@st/core';
 import { cn } from '@/lib/cn';
 import { ArchiveButton } from '@/components/documents/library-buttons';
@@ -133,6 +134,15 @@ export default async function DocumentPage({
   const [paymentsOn, liveOn] = needsPayment
     ? await Promise.all([paymentsAvailable(), liveSendingEnabled()])
     : [false, false];
+  // Counted once per request for Founder Admin (no document details are recorded).
+  if (
+    offers &&
+    paymentsOn &&
+    canSend &&
+    (billing?.balances?.available ?? 0) === 0 &&
+    (r.status === 'awaiting_payment' || checkout === 'cancelled')
+  )
+    await recordUpsellImpression(db(), actor, r.workspaceId, r.id).catch(() => undefined);
 
   const recipientsCard = (
     <Card>
