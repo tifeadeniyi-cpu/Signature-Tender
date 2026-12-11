@@ -1,9 +1,17 @@
 import { formatMoney, bundleSavingsPercent } from '@st/core';
 import { cn } from '@/lib/cn';
 
-type Price = { code: string; name: string; credits: number; amountCents: number; currency: string };
+type Price = {
+  code: string;
+  name: string;
+  credits: number;
+  amountCents: number;
+  currency: string;
+  /** Pre-formatted local price; amountCents is then in that currency's minor units. */
+  display?: string;
+};
 
-/** Pay-as-you-go prices, read from the prices table. Savings are computed, never typed in. */
+/** Pay-as-you-go prices. Savings are computed from the shown prices, never typed in. */
 export function PricingStrip({ prices }: { prices: Price[] }) {
   const single = prices.find((p) => p.code === 'single_request');
   return (
@@ -20,7 +28,7 @@ export function PricingStrip({ prices }: { prices: Price[] }) {
             )}
           >
             <span className={cn('font-display text-2xl', featured ? 'text-white' : 'text-heading')}>
-              {formatMoney(p.amountCents, p.currency)}
+              {p.display ?? formatMoney(p.amountCents, p.currency)}
             </span>
             <span className="text-sm">
               {p.credits === 1 ? 'Per document' : `${p.credits} documents`}

@@ -176,9 +176,14 @@ export interface PriceBookOptions {
    * asked on 2026-12-11 (£1.54 → £2). The U.S. baseline is never rounded.
    */
   roundUpToWhole?: boolean;
-  /** Currencies that keep the workbook's amounts even when rounding up (e.g. ['KWD']). */
+  /**
+   * Currencies that keep the workbook's amounts even when rounding up. Defaults to the dinar
+   * currencies, where one unit is worth about $3 (the founder chose this on 2026-12-11).
+   */
   roundingExempt?: string[];
 }
+
+export const DEFAULT_ROUNDING_EXEMPT = ['KWD', 'BHD', 'OMR', 'JOD'];
 
 export function parsePriceBook(
   rows: Cell[][],
@@ -275,7 +280,9 @@ export function parsePriceBook(
       let unitAmount: number;
       let overageAmount: number | null = null;
       const roundUp =
-        options.roundUpToWhole && iso !== 'US' && !options.roundingExempt?.includes(currency);
+        options.roundUpToWhole &&
+        iso !== 'US' &&
+        !(options.roundingExempt ?? DEFAULT_ROUNDING_EXEMPT).includes(currency);
       // Strip float noise (29.990000000000002) before rounding up, so 3.0000001 stays 3.
       const up = (v: number) => (roundUp ? Math.ceil(Math.round(v * 1e6) / 1e6) : v);
       const price = up(raw);

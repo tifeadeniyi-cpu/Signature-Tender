@@ -42,4 +42,5 @@ export * from './price-book-xlsx';
 export * from './pricing';
 export * from './pricing-engine';
 export * from './pricing-engine-db';
+export * from './pricing-admin';
 export * from './countries';
