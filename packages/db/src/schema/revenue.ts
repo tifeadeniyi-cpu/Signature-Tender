@@ -148,8 +148,8 @@ export const paymentDisputes = pgTable(
  * status change, cancellation scheduled or withdrawn, end). Written by a database trigger on
  * billing_accounts, so every path that changes a subscription is recorded. Append-only.
  */
-export const subscriptionEvents = pgTable(
-  'subscription_events',
+export const subscriptionHistory = pgTable(
+  'subscription_history',
   {
     id: uuid('id').primaryKey().defaultRandom(),
     workspaceId: uuid('workspace_id')
@@ -168,10 +168,10 @@ export const subscriptionEvents = pgTable(
     occurredAt: timestamp('occurred_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
-    index('subscription_events_workspace_idx').on(t.workspaceId, t.occurredAt),
-    index('subscription_events_occurred_idx').on(t.occurredAt),
+    index('subscription_history_workspace_idx').on(t.workspaceId, t.occurredAt),
+    index('subscription_history_occurred_idx').on(t.occurredAt),
     check(
-      'subscription_events_event',
+      'subscription_history_event',
       sql`${t.event} in ('started','plan_changed','status_changed','cancel_scheduled','cancel_withdrawn','ended')`,
     ),
   ],

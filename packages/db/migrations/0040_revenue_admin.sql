@@ -69,7 +69,7 @@ CREATE TABLE "payment_refunds" (
 	CONSTRAINT "payment_refunds_amount_pos" CHECK ("payment_refunds"."amount_cents" > 0)
 );
 --> statement-breakpoint
-CREATE TABLE "subscription_events" (
+CREATE TABLE "subscription_history" (
 	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
 	"workspace_id" uuid NOT NULL,
 	"stripe_subscription_id" text,
@@ -82,7 +82,7 @@ CREATE TABLE "subscription_events" (
 	"period_end" timestamp with time zone,
 	"backfilled" boolean DEFAULT false NOT NULL,
 	"occurred_at" timestamp with time zone DEFAULT now() NOT NULL,
-	CONSTRAINT "subscription_events_event" CHECK ("subscription_events"."event" in ('started','plan_changed','status_changed','cancel_scheduled','cancel_withdrawn','ended'))
+	CONSTRAINT "subscription_history_event" CHECK ("subscription_history"."event" in ('started','plan_changed','status_changed','cancel_scheduled','cancel_withdrawn','ended'))
 );
 --> statement-breakpoint
 ALTER TABLE "payment_charges" ADD CONSTRAINT "payment_charges_payment_id_payments_id_fk" FOREIGN KEY ("payment_id") REFERENCES "public"."payments"("id") ON DELETE restrict ON UPDATE no action;
@@ -105,7 +105,7 @@ ALTER TABLE "payment_refunds" ADD CONSTRAINT "payment_refunds_studio_purchase_id
 --> statement-breakpoint
 ALTER TABLE "payment_refunds" ADD CONSTRAINT "payment_refunds_requested_by_user_id_fk" FOREIGN KEY ("requested_by") REFERENCES "public"."user"("id") ON DELETE restrict ON UPDATE no action;
 --> statement-breakpoint
-ALTER TABLE "subscription_events" ADD CONSTRAINT "subscription_events_workspace_id_workspaces_id_fk" FOREIGN KEY ("workspace_id") REFERENCES "public"."workspaces"("id") ON DELETE restrict ON UPDATE no action;
+ALTER TABLE "subscription_history" ADD CONSTRAINT "subscription_history_workspace_id_workspaces_id_fk" FOREIGN KEY ("workspace_id") REFERENCES "public"."workspaces"("id") ON DELETE restrict ON UPDATE no action;
 --> statement-breakpoint
 CREATE INDEX "payment_charges_intent_idx" ON "payment_charges" USING btree ("stripe_payment_intent_id");
 --> statement-breakpoint
@@ -133,6 +133,6 @@ CREATE INDEX "payment_refunds_studio_idx" ON "payment_refunds" USING btree ("stu
 --> statement-breakpoint
 CREATE INDEX "payment_refunds_requested_idx" ON "payment_refunds" USING btree ("requested_at");
 --> statement-breakpoint
-CREATE INDEX "subscription_events_workspace_idx" ON "subscription_events" USING btree ("workspace_id","occurred_at");
+CREATE INDEX "subscription_history_workspace_idx" ON "subscription_history" USING btree ("workspace_id","occurred_at");
 --> statement-breakpoint
-CREATE INDEX "subscription_events_occurred_idx" ON "subscription_events" USING btree ("occurred_at");
+CREATE INDEX "subscription_history_occurred_idx" ON "subscription_history" USING btree ("occurred_at");

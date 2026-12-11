@@ -29,7 +29,7 @@ $$;
 -- migration role) can read them. Refunds, disputes and subscription events are never deleted.
 GRANT SELECT, INSERT, UPDATE ON "payment_charges", "payment_refunds", "payment_disputes" TO st_app;
 --> statement-breakpoint
-GRANT SELECT, INSERT ON "subscription_events" TO st_app;
+GRANT SELECT, INSERT ON "subscription_history" TO st_app;
 --> statement-breakpoint
 ALTER TABLE "payment_charges" ENABLE ROW LEVEL SECURITY;
 --> statement-breakpoint
@@ -46,9 +46,9 @@ ALTER TABLE "payment_disputes" ENABLE ROW LEVEL SECURITY;
 CREATE POLICY payment_disputes_system ON "payment_disputes" FOR ALL TO st_app
   USING (st_is_billing_system()) WITH CHECK (st_is_billing_system());
 --> statement-breakpoint
-ALTER TABLE "subscription_events" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "subscription_history" ENABLE ROW LEVEL SECURITY;
 --> statement-breakpoint
-CREATE POLICY subscription_events_system ON "subscription_events" FOR ALL TO st_app
+CREATE POLICY subscription_history_system ON "subscription_history" FOR ALL TO st_app
   USING (st_is_billing_system()) WITH CHECK (st_is_billing_system());
 --> statement-breakpoint
 -- The billing system (no signed-in user) records account-level billing events, such as a
@@ -62,7 +62,7 @@ BEGIN
   RAISE EXCEPTION '% is append-only', TG_TABLE_NAME USING ERRCODE = '42501';
 END $$;
 --> statement-breakpoint
-CREATE TRIGGER subscription_events_no_change BEFORE UPDATE OR DELETE ON subscription_events
+CREATE TRIGGER subscription_history_no_change BEFORE UPDATE OR DELETE ON subscription_history
   FOR EACH ROW EXECUTE FUNCTION st_append_only();
 --> statement-breakpoint
 CREATE TRIGGER payment_refunds_no_delete BEFORE DELETE ON payment_refunds
@@ -83,19 +83,19 @@ DECLARE
   sub text := coalesce(NEW.stripe_subscription_id, CASE WHEN TG_OP = 'UPDATE' THEN OLD.stripe_subscription_id END);
 BEGIN
   IF NOT was_active AND is_active THEN
-    INSERT INTO subscription_events (workspace_id, stripe_subscription_id, event, from_plan, to_plan,
+    INSERT INTO subscription_history (workspace_id, stripe_subscription_id, event, from_plan, to_plan,
       from_status, to_status, cancel_at_period_end, period_end)
     VALUES (NEW.workspace_id, sub, 'started', CASE WHEN TG_OP = 'UPDATE' THEN OLD.plan_code END,
       NEW.plan_code, CASE WHEN TG_OP = 'UPDATE' THEN OLD.subscription_status END,
       NEW.subscription_status, NEW.cancel_at_period_end, NEW.current_period_end);
   ELSIF was_active AND NOT is_active THEN
-    INSERT INTO subscription_events (workspace_id, stripe_subscription_id, event, from_plan, to_plan,
+    INSERT INTO subscription_history (workspace_id, stripe_subscription_id, event, from_plan, to_plan,
       from_status, to_status, cancel_at_period_end, period_end)
     VALUES (NEW.workspace_id, OLD.stripe_subscription_id, 'ended', OLD.plan_code, NEW.plan_code,
       OLD.subscription_status, NEW.subscription_status, false, OLD.current_period_end);
   ELSIF was_active AND is_active THEN
     IF NEW.stripe_subscription_id IS DISTINCT FROM OLD.stripe_subscription_id THEN
-      INSERT INTO subscription_events (workspace_id, stripe_subscription_id, event, from_plan, to_plan,
+      INSERT INTO subscription_history (workspace_id, stripe_subscription_id, event, from_plan, to_plan,
         from_status, to_status, period_end)
       VALUES (NEW.workspace_id, OLD.stripe_subscription_id, 'ended', OLD.plan_code, OLD.plan_code,
         OLD.subscription_status, 'replaced', OLD.current_period_end),
@@ -104,19 +104,19 @@ BEGIN
       RETURN NEW;
     END IF;
     IF NEW.plan_code IS DISTINCT FROM OLD.plan_code THEN
-      INSERT INTO subscription_events (workspace_id, stripe_subscription_id, event, from_plan, to_plan,
+      INSERT INTO subscription_history (workspace_id, stripe_subscription_id, event, from_plan, to_plan,
         from_status, to_status, period_end)
       VALUES (NEW.workspace_id, sub, 'plan_changed', OLD.plan_code, NEW.plan_code,
         OLD.subscription_status, NEW.subscription_status, NEW.current_period_end);
     END IF;
     IF NEW.subscription_status IS DISTINCT FROM OLD.subscription_status THEN
-      INSERT INTO subscription_events (workspace_id, stripe_subscription_id, event, from_plan, to_plan,
+      INSERT INTO subscription_history (workspace_id, stripe_subscription_id, event, from_plan, to_plan,
         from_status, to_status, period_end)
       VALUES (NEW.workspace_id, sub, 'status_changed', NEW.plan_code, NEW.plan_code,
         OLD.subscription_status, NEW.subscription_status, NEW.current_period_end);
     END IF;
     IF NEW.cancel_at_period_end IS DISTINCT FROM OLD.cancel_at_period_end THEN
-      INSERT INTO subscription_events (workspace_id, stripe_subscription_id, event, from_plan, to_plan,
+      INSERT INTO subscription_history (workspace_id, stripe_subscription_id, event, from_plan, to_plan,
         from_status, to_status, cancel_at_period_end, period_end)
       VALUES (NEW.workspace_id, sub, CASE WHEN NEW.cancel_at_period_end THEN 'cancel_scheduled' ELSE 'cancel_withdrawn' END,
         NEW.plan_code, NEW.plan_code, NEW.subscription_status, NEW.subscription_status,
@@ -131,7 +131,7 @@ CREATE TRIGGER billing_accounts_subscription_log AFTER INSERT OR UPDATE ON billi
 --> statement-breakpoint
 -- Subscriptions that already exist get one "started" row, marked as backfilled, dated from the
 -- start of their current period (the earliest date our records hold for them).
-INSERT INTO subscription_events (workspace_id, stripe_subscription_id, event, to_plan, to_status,
+INSERT INTO subscription_history (workspace_id, stripe_subscription_id, event, to_plan, to_status,
   cancel_at_period_end, period_end, backfilled, occurred_at)
 SELECT workspace_id, stripe_subscription_id, 'started', plan_code, subscription_status,
   cancel_at_period_end, current_period_end, true,
@@ -239,7 +239,7 @@ RETURNS TABLE (workspace_id uuid, plan_code text)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
   SELECT e.workspace_id, e.to_plan FROM (
     SELECT DISTINCT ON (workspace_id) workspace_id, to_plan, to_status, event
-    FROM subscription_events WHERE occurred_at < p_at
+    FROM subscription_history WHERE occurred_at < p_at
     ORDER BY workspace_id, occurred_at DESC, event = 'started'
   ) e
   WHERE e.event <> 'ended' AND e.to_status IN ('active', 'past_due', 'trialing')
@@ -283,8 +283,8 @@ BEGIN
       (SELECT count(*) FROM _rs WHERE paid AND category = 'signature_studio' AND occurred_at >= win.f AND occurred_at < win.t) AS studio_count,
       (SELECT count(*) FROM _rs WHERE paid AND category = 'credit_packs' AND occurred_at >= win.f AND occurred_at < win.t) AS pack_count,
       (SELECT coalesce(sum(delta), 0) FROM credit_ledger WHERE entry_type = 'purchase' AND created_at >= win.f AND created_at < win.t) AS credits_sold,
-      (SELECT count(*) FROM subscription_events WHERE event = 'started' AND NOT backfilled AND occurred_at >= win.f AND occurred_at < win.t) AS subs_started,
-      (SELECT count(*) FROM subscription_events WHERE event = 'ended' AND occurred_at >= win.f AND occurred_at < win.t) AS subs_ended
+      (SELECT count(*) FROM subscription_history WHERE event = 'started' AND NOT backfilled AND occurred_at >= win.f AND occurred_at < win.t) AS subs_started,
+      (SELECT count(*) FROM subscription_history WHERE event = 'ended' AND occurred_at >= win.f AND occurred_at < win.t) AS subs_ended
     FROM win
   ),
   buckets AS (
@@ -523,7 +523,7 @@ BEGIN
       FROM invoices i WHERE i.stripe_invoice_id = s.stripe_invoice_id),
     'related', jsonb_build_object(
       'subscription', CASE WHEN s.category = 'subscriptions' THEN
-        (SELECT 'SUB-' || upper(left(md5(e.stripe_subscription_id), 8)) FROM subscription_events e
+        (SELECT 'SUB-' || upper(left(md5(e.stripe_subscription_id), 8)) FROM subscription_history e
          WHERE e.workspace_id = s.workspace_id AND e.stripe_subscription_id IS NOT NULL AND e.occurred_at <= s.occurred_at + interval '1 day'
          ORDER BY e.occurred_at DESC LIMIT 1) END,
       'plan', s.plan_code,
@@ -589,13 +589,13 @@ BEGIN
       min(e.occurred_at) FILTER (WHERE e.event = 'started') AS started_at,
       max(e.occurred_at) FILTER (WHERE e.event = 'ended') AS ended_at,
       bool_or(e.backfilled) AS backfilled
-    FROM subscription_events e WHERE e.stripe_subscription_id IS NOT NULL GROUP BY 1, 2
+    FROM subscription_history e WHERE e.stripe_subscription_id IS NOT NULL GROUP BY 1, 2
   ),
   rows AS (
     SELECT s.sid, s.workspace_id, s.started_at, s.ended_at, s.backfilled,
       ba.stripe_subscription_id = s.sid AS current,
       CASE WHEN ba.stripe_subscription_id = s.sid THEN ba.plan_code ELSE
-        (SELECT coalesce(e.from_plan, e.to_plan) FROM subscription_events e WHERE e.stripe_subscription_id = s.sid AND e.event = 'ended' ORDER BY e.occurred_at DESC LIMIT 1) END AS plan_code,
+        (SELECT coalesce(e.from_plan, e.to_plan) FROM subscription_history e WHERE e.stripe_subscription_id = s.sid AND e.event = 'ended' ORDER BY e.occurred_at DESC LIMIT 1) END AS plan_code,
       CASE WHEN ba.stripe_subscription_id = s.sid THEN ba.subscription_status ELSE 'canceled' END AS status,
       CASE WHEN ba.stripe_subscription_id = s.sid THEN ba.current_period_end END AS period_end,
       CASE WHEN ba.stripe_subscription_id = s.sid THEN ba.cancel_at_period_end ELSE false END AS cancel_at_period_end
@@ -622,7 +622,7 @@ BEGIN
       'past_due', (SELECT count(*) FROM act WHERE status = 'past_due'),
       'trialing', (SELECT count(*) FROM act WHERE status = 'trialing'),
       'cancelling', (SELECT count(*) FROM act WHERE cancel_at_period_end),
-      'cancelled', (SELECT count(*) FROM subscription_events WHERE event = 'ended' AND occurred_at >= p_from AND occurred_at < p_to),
+      'cancelled', (SELECT count(*) FROM subscription_history WHERE event = 'ended' AND occurred_at >= p_from AND occurred_at < p_to),
       'mrr', (SELECT coalesce(sum(sp.monthly_price_cents), 0) FROM act a JOIN subscription_plans sp ON sp.code = a.plan_code),
       'active_start', (SELECT n FROM start_active),
       'renewals_ok', (SELECT ok FROM renewals), 'renewals_failed', (SELECT failed FROM renewals),
@@ -653,7 +653,7 @@ DECLARE
   out jsonb;
 BEGIN
   PERFORM st_admin_require_perm('revenue.view', 'revenue_subscription');
-  SELECT workspace_id INTO ws FROM subscription_events WHERE stripe_subscription_id = p_sid LIMIT 1;
+  SELECT workspace_id INTO ws FROM subscription_history WHERE stripe_subscription_id = p_sid LIMIT 1;
   IF ws IS NULL THEN RETURN NULL; END IF;
   SELECT jsonb_build_object(
     'ref', 'SUB-' || upper(left(md5(p_sid), 8)), 'sid', p_sid, 'org', st_rev_org_ref(ws), 'workspace_id', ws,
@@ -675,7 +675,7 @@ BEGIN
       FROM invoices i WHERE i.workspace_id = ws), '[]'::jsonb),
     'events', coalesce((SELECT jsonb_agg(jsonb_build_object('at', e.occurred_at, 'event', e.event, 'from_plan', e.from_plan,
         'to_plan', e.to_plan, 'from_status', e.from_status, 'to_status', e.to_status, 'backfilled', e.backfilled) ORDER BY e.occurred_at DESC)
-      FROM subscription_events e WHERE e.stripe_subscription_id = p_sid), '[]'::jsonb),
+      FROM subscription_history e WHERE e.stripe_subscription_id = p_sid), '[]'::jsonb),
     'audit', coalesce((SELECT jsonb_agg(jsonb_build_object('at', ae.occurred_at, 'action', ae.action,
         'by', (SELECT u.name FROM "user" u JOIN platform_admins pa ON pa.user_id = u.id WHERE u.id = ae.actor_user_id),
         'details', ae.metadata - 'email') ORDER BY ae.occurred_at DESC)
@@ -852,7 +852,7 @@ BEGIN
            WHEN x.category = 'subscriptions' THEN 'subscriber'
            -- A backfilled 'started' row means the subscription existed before history was kept,
            -- so its true start is unknown; count the workspace as a subscriber throughout.
-           WHEN EXISTS (SELECT 1 FROM subscription_events e WHERE e.workspace_id = x.workspace_id AND e.event = 'started'
+           WHEN EXISTS (SELECT 1 FROM subscription_history e WHERE e.workspace_id = x.workspace_id AND e.event = 'started'
                         AND (e.backfilled OR e.occurred_at <= x.occurred_at)) THEN 'subscriber'
            ELSE 'pay_as_you_go' END AS account_type
     FROM st_rev_sales() x),
