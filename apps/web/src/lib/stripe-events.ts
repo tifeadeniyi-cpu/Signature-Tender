@@ -90,6 +90,7 @@ export function chargeFacts(
     cardBrand: card?.brand ?? null,
     cardLast4: card?.last4 ?? null,
     failureCode: c.failure_code ?? null,
+    receiptUrl: c.receipt_url ?? null,
     balanceTransactionId: id(c.balance_transaction),
     fee: bt ? bt.fee : null,
     net: bt ? bt.net : null,

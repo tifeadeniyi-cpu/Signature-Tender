@@ -45,6 +45,8 @@ export const paymentCharges = pgTable(
     cardBrand: text('card_brand'),
     cardLast4: text('card_last4'),
     failureCode: text('failure_code'),
+    /** Stripe's hosted receipt page, shown to finance staff only. */
+    receiptUrl: text('receipt_url'),
     balanceTransactionId: text('balance_transaction_id'),
     /** Stripe's processing fee and what was left, in the settlement currency. */
     feeCents: integer('fee_cents'),

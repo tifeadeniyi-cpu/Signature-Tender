@@ -14,6 +14,7 @@ CREATE TABLE "payment_charges" (
 	"card_brand" text,
 	"card_last4" text,
 	"failure_code" text,
+	"receipt_url" text,
 	"balance_transaction_id" text,
 	"fee_cents" integer,
 	"net_cents" integer,

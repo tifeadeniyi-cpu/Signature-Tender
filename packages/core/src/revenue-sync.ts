@@ -55,6 +55,7 @@ export interface ChargeFacts {
   cardBrand: string | null;
   cardLast4: string | null;
   failureCode: string | null;
+  receiptUrl: string | null;
   balanceTransactionId: string | null;
   fee: number | null;
   net: number | null;
@@ -80,6 +81,7 @@ export async function recordCharge(db: Database, f: ChargeFacts) {
       cardBrand: f.cardBrand,
       cardLast4: f.cardLast4 && /^\d{4}$/.test(f.cardLast4) ? f.cardLast4 : null,
       failureCode: f.failureCode,
+      receiptUrl: f.receiptUrl && /^https:\/\/[a-z0-9.-]*stripe\.com\//.test(f.receiptUrl) ? f.receiptUrl : null,
       balanceTransactionId: f.balanceTransactionId,
       feeCents: f.fee,
       netCents: f.net,
