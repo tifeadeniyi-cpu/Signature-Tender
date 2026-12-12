@@ -18,17 +18,21 @@ export async function POST(req: Request, { params }: Ctx) {
     const { actor } = await workflowApiContext();
     const { id, stepId } = await params;
     const limits = await toolUploadLimits();
-    if ((req.headers.get('content-type') ?? '').includes('application/json')) {
-      const b = (await req.json().catch(() => null)) as { documentId?: unknown } | null;
-      if (!b || typeof b.documentId !== 'string')
-        return NextResponse.json({ error: 'Choose a document.' }, { status: 400 });
+    const isJson = (req.headers.get('content-type') ?? '').includes('application/json');
+    const peek = isJson
+      ? ((await req
+          .clone()
+          .json()
+          .catch(() => null)) as { documentId?: unknown } | null)
+      : null;
+    if (peek && typeof peek.documentId === 'string') {
       const v = await addStepFileFromDocument(
         db(),
         storage(),
         actor,
         id,
         stepId,
-        b.documentId,
+        peek.documentId,
         limits,
         await requestMeta(),
       );

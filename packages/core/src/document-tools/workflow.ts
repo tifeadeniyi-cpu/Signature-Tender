@@ -533,8 +533,10 @@ function normalizeStepList(
         'invalid',
         'Send for Signature must be the last step. Move it to the end or remove the steps after it.',
       );
+    // Edit PDF and image watermarks carry pictures; other tools only small settings.
     const json = JSON.stringify(s.settings ?? {});
-    if (json.length > 100_000) throw new AppError('invalid', 'Too many changes in one tool.');
+    const cap = def.workspace === 'edit' || def.workspace === 'watermark' ? 6_000_000 : 100_000;
+    if (json.length > cap) throw new AppError('invalid', 'Too many changes in one tool.');
     const id = s.id ?? randomUUID();
     const prev = out[out.length - 1];
     let input: WorkflowStepInput = prev ? { from: 'step', stepId: prev.id } : { from: 'source' };

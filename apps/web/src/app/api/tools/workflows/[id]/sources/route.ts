@@ -27,16 +27,19 @@ export async function POST(req: Request, { params }: Ctx) {
     const id = (await params).id;
     const limits = await toolUploadLimits();
     const isJson = (req.headers.get('content-type') ?? '').includes('application/json');
-    if (isJson) {
-      const b = (await req.json().catch(() => null)) as { documentId?: unknown } | null;
-      if (!b || typeof b.documentId !== 'string')
-        return NextResponse.json({ error: 'Choose a document.' }, { status: 400 });
+    const peek = isJson
+      ? ((await req
+          .clone()
+          .json()
+          .catch(() => null)) as { documentId?: unknown } | null)
+      : null;
+    if (peek && typeof peek.documentId === 'string') {
       await addWorkflowSourceFromDocument(
         db(),
         storage(),
         actor,
         id,
-        b.documentId,
+        peek.documentId,
         limits,
         await requestMeta(),
       );
