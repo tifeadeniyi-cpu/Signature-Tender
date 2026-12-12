@@ -22,11 +22,19 @@ export default async function CheckoutReturn({
   const { session_id, back } = await searchParams;
   const user = await requireUser();
   const status = session_id ? await getCheckoutStatus(db(), { userId: user.id }, session_id) : null;
+  const ownReturn =
+    status?.returnPath &&
+    status.returnPath.startsWith('/app/') &&
+    !status.returnPath.startsWith('//')
+      ? status.returnPath
+      : null;
   const backHref = status?.documentId
     ? `/app/documents/${status.documentId}`
-    : back && back.startsWith('/app/') && !back.startsWith('//')
-      ? back
-      : '/app/billing';
+    : ownReturn
+      ? ownReturn
+      : back && back.startsWith('/app/') && !back.startsWith('//')
+        ? back
+        : '/app/billing';
   const paid =
     status && ['paid', 'partially_refunded', 'refunded', 'disputed'].includes(status.status);
   const failed = status && ['failed', 'expired'].includes(status.status);
@@ -62,8 +70,32 @@ export default async function CheckoutReturn({
                     ? status.requestStatus === 'sent' || status.requestStatus === 'in_progress'
                       ? 'Your request has been sent and recipients have been emailed.'
                       : 'Your credit is ready. Open the document to send it.'
-                    : `${status.credits} ${status.credits === 1 ? 'credit has' : 'credits have'} been added to your workspace.`}
+                    : status.kind === 'document_credits'
+                      ? `${status.purchasedCredits.toLocaleString('en-US')} Document Credits ${status.documentCredits ? 'have been added to your account. A receipt is in Billing & Credits.' : 'are being added.'}`
+                      : `${status.credits} ${status.credits === 1 ? 'credit has' : 'credits have'} been added to your workspace.`}
             </p>
+            {status.kind === 'document_credits' ? (
+              status.documentCredits ? (
+                <dl className="mx-auto mt-4 grid max-w-xs grid-cols-2 gap-y-1 text-left text-sm">
+                  <dt>Credits purchased</dt>
+                  <dd className="text-right font-semibold">
+                    {status.documentCredits.purchased.toLocaleString('en-US')}
+                  </dd>
+                  <dt>Previous balance</dt>
+                  <dd className="text-right">
+                    {status.documentCredits.before.toLocaleString('en-US')}
+                  </dd>
+                  <dt>New balance</dt>
+                  <dd className="text-right font-semibold">
+                    {status.documentCredits.after.toLocaleString('en-US')}
+                  </dd>
+                  <dt>Payment</dt>
+                  <dd className="text-right">{formatMoney(status.amountCents, status.currency)}</dd>
+                </dl>
+              ) : (
+                <AutoRefresh />
+              )
+            ) : null}
             {status.kind === 'request' && status.selfSign ? <AutoRefresh /> : null}
           </>
         ) : failed ? (
@@ -87,7 +119,11 @@ export default async function CheckoutReturn({
           </>
         )}
         <Link href={backHref} className={buttonClass('primary', 'md', 'mt-6')}>
-          {status?.documentId ? 'Back to the document' : 'Back to billing'}
+          {status?.documentId
+            ? 'Back to the document'
+            : ownReturn
+              ? 'Continue where you left off'
+              : 'Back to billing'}
         </Link>
       </Card>
     </div>

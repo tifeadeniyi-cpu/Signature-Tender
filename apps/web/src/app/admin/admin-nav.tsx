@@ -19,6 +19,7 @@ import {
   type LucideIcon,
   ChartColumn,
   LayoutTemplate,
+  Coins,
 } from 'lucide-react';
 import { BRAND_ASSETS } from '@/lib/brand-assets';
 import { cn } from '@/lib/cn';
@@ -51,6 +52,12 @@ const SECTIONS: { href: string; label: string; icon: LucideIcon; permission: str
     permission: 'settings.manage',
   },
   { href: '/admin/pricing', label: 'Global Pricing', icon: Globe, permission: 'settings.manage' },
+  {
+    href: '/admin/credits',
+    label: 'Document Credits',
+    icon: Coins,
+    permission: 'settings.manage',
+  },
   { href: '/admin/referrals', label: 'Referrals', icon: Gift, permission: 'revenue.view' },
   { href: '/admin/audit', label: 'Audit Trail', icon: ScrollText, permission: 'audit.view' },
   { href: '/admin/operations', label: 'System Health', icon: Activity, permission: 'system.view' },

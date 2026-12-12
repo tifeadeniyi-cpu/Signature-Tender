@@ -7,6 +7,7 @@
 export const PERMISSIONS = {
   'workspace.manage': 'Edit workspace details and settings',
   'billing.manage': 'Manage billing, credits and subscriptions',
+  'billing.view': 'View billing, invoices, credit usage and reports (read only)',
   'team.view': 'View team members',
   'team.manage': 'Invite, remove and change roles of members',
   'roles.manage': 'Create and edit custom roles',
@@ -36,6 +37,7 @@ export const SYSTEM_ROLES: Record<
   | 'editor'
   | 'viewer'
   | 'billing_admin'
+  | 'finance_viewer'
   | 'api_developer'
   | 'signer',
   { name: string; description: string; permissions: PermissionKey[] }
@@ -89,6 +91,11 @@ export const SYSTEM_ROLES: Record<
       'templates.view',
       'contacts.view',
     ],
+  },
+  finance_viewer: {
+    name: 'Finance Viewer',
+    description: 'Read-only billing: invoices, credit usage and reports; no purchases or changes',
+    permissions: ['billing.view', 'team.view', 'documents.view_own'],
   },
   billing_admin: {
     name: 'Billing Administrator',
@@ -292,13 +299,16 @@ export const FEATURE_FLAGS = [
   },
   {
     key: 'universal_document_credits_enabled',
-    description: 'Universal Document Credits, separate from signing credits. Not built yet.',
-    enabled: false,
+    description:
+      'Universal Document Credits (10 credits = $0.10), separate from signing credits. Staging only.',
+    enabled: true,
+    environments: ['development', 'test', 'staging'],
   },
   {
     key: 'document_tools_checkout_enabled',
-    description: 'Buying Document Credits with Stripe (test mode on staging). Not built yet.',
-    enabled: false,
+    description: 'Buying Document Credits with Stripe (test mode on staging). Staging only.',
+    enabled: true,
+    environments: ['development', 'test', 'staging'],
   },
 ] as const;
 

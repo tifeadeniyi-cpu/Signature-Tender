@@ -54,3 +54,8 @@ export * from './template-library/content';
 export * from './template-library/service';
 export { generateLibraryPdf, stampValues, formatValue, type VariablePlacement, type GeneratedField } from './template-library/generate';
 export * from './template-library/admin';
+export * from './credits/rates';
+export * from './credits/service';
+export * from './credits/dashboard';
+export * from './credits/admin';
+export { seedBillingDemo } from './credits/demo-seed';

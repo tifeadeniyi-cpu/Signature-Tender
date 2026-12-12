@@ -137,8 +137,14 @@ export function productGroups(
           label: 'Billing & Credits',
           description: 'Plans, credits and invoices',
           href: '/app/billing',
-          state: can('billing.manage') ? 'available' : 'unavailable',
-          note: role('billing.manage'),
+          state:
+            can('billing.manage') || can('billing.view') || can('documents.create')
+              ? 'available'
+              : 'unavailable',
+          note:
+            can('billing.manage') || can('billing.view') || can('documents.create')
+              ? undefined
+              : role('billing.manage'),
         },
         {
           label: 'Team Management',

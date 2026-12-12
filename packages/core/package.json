@@ -11,7 +11,8 @@
     "typecheck": "tsc --noEmit",
     "lint": "tsc --noEmit",
     "test": "vitest run",
-    "studio:demo": "../db/node_modules/.bin/tsx scripts/studio-demo.ts"
+    "studio:demo": "../db/node_modules/.bin/tsx scripts/studio-demo.ts",
+    "billing:demo": "../db/node_modules/.bin/tsx scripts/billing-demo.ts"
   },
   "dependencies": {
     "@resvg/resvg-js": "^2.6.2",

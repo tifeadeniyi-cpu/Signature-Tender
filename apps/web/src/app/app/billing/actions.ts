@@ -10,6 +10,10 @@ import {
   linkStripeCustomer,
   beginCardSetup,
   planChange,
+  removeCreditAllocation,
+  saveBillingCountry,
+  saveBillingProfile,
+  setCreditAllocation,
   type CheckoutInput,
 } from '@st/core';
 import { db } from '@/lib/db';
@@ -267,4 +271,116 @@ export async function openPortalAction(_prev: BillingActionState): Promise<Billi
     return { ok: false, message: 'Stripe could not be reached. Please try again.' };
   }
   redirect(url);
+}
+
+/**
+ * Buys Document Credits for the active billing account. The browser sends only a quantity; the
+ * amount is computed on the server from the published rate. `returnPath` brings the buyer back to
+ * the document or tool they were working on once Stripe confirms.
+ */
+export async function buyDocumentCreditsAction(
+  _prev: BillingActionState,
+  form: FormData,
+): Promise<BillingActionState> {
+  const credits = Number(form.get('credits'));
+  if (!Number.isInteger(credits) || credits <= 0)
+    return { ok: false, message: 'Choose how many credits to buy.' };
+  const raw = String(form.get('returnPath') ?? '');
+  const returnPath = raw.startsWith('/app/') && !raw.startsWith('//') ? raw : null;
+  return checkout({ kind: 'document_credits', credits, returnPath }, returnPath ?? '/app/billing');
+}
+
+function fail(err: unknown): BillingActionState {
+  if (err instanceof AppError) return { ok: false, message: err.message };
+  if (err instanceof Error && err.name === 'ZodError')
+    return { ok: false, message: 'Please check the values you entered.' };
+  throw err;
+}
+
+export async function setAllocationAction(
+  _prev: BillingActionState,
+  form: FormData,
+): Promise<BillingActionState> {
+  const { user, membership } = await requireWorkspace();
+  const type = String(form.get('type')) as 'fixed' | 'monthly' | 'shared' | 'none';
+  const limitRaw = String(form.get('limit') ?? '')
+    .replace(/,/g, '')
+    .trim();
+  try {
+    const r = await setCreditAllocation(db(), { userId: user.id }, membership.workspace.id, {
+      userId: String(form.get('userId')),
+      type,
+      limit: limitRaw === '' ? null : Number(limitRaw),
+      reset: form.get('reset') === 'on',
+    });
+    revalidatePath('/app/billing');
+    return {
+      ok: true,
+      message:
+        r.limit === null
+          ? 'Allocation saved.'
+          : `Allocation saved: ${r.limit.toLocaleString('en-US')} credits (${r.used.toLocaleString('en-US')} used).`,
+    };
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+export async function removeAllocationAction(
+  userId: string,
+  _prev: BillingActionState,
+): Promise<BillingActionState> {
+  const { user, membership } = await requireWorkspace();
+  try {
+    await removeCreditAllocation(db(), { userId: user.id }, membership.workspace.id, userId);
+    revalidatePath('/app/billing');
+    return { ok: true, message: 'Allocation removed. Their past usage stays in the history.' };
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+export async function saveBillingSettingsAction(
+  _prev: BillingActionState,
+  form: FormData,
+): Promise<BillingActionState> {
+  const { user, membership } = await requireWorkspace();
+  const ws = membership.workspace.id;
+  const str = (k: string) => (form.has(k) ? String(form.get(k) ?? '') : undefined);
+  const recipients = str('receiptRecipients');
+  try {
+    await saveBillingProfile(db(), { userId: user.id }, ws, {
+      billingName: str('billingName'),
+      billingEmail: str('billingEmail'),
+      addressLine1: str('addressLine1'),
+      addressLine2: str('addressLine2'),
+      city: str('city'),
+      region: str('region'),
+      postalCode: str('postalCode'),
+      taxId: str('taxId'),
+      receiptRecipients:
+        recipients === undefined
+          ? undefined
+          : recipients
+              .split(/[,\s]+/)
+              .map((e) => e.trim())
+              .filter(Boolean),
+      notifySubscription: form.has('notifySubscriptionSet')
+        ? form.get('notifySubscription') === 'on'
+        : undefined,
+      notifyReceipts: form.has('notifyReceiptsSet')
+        ? form.get('notifyReceipts') === 'on'
+        : undefined,
+      allocationMode: (str('allocationMode') as 'caps' | 'reserved' | undefined) || undefined,
+      memberDefault: (str('memberDefault') as 'shared' | 'none' | undefined) || undefined,
+      accountType: (str('accountType') as 'individual' | 'organization' | undefined) || undefined,
+    });
+    const country = str('country');
+    if (country !== undefined)
+      await saveBillingCountry(db(), { userId: user.id }, ws, country ? country : null);
+    revalidatePath('/app/billing');
+    return { ok: true, message: 'Billing settings saved.' };
+  } catch (err) {
+    return fail(err);
+  }
 }

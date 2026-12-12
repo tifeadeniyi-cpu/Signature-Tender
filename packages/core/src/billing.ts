@@ -14,6 +14,13 @@ import { getConfigValue } from './config';
 import { reverseReferralForPayment, type ReferralNotice } from './referrals';
 import { activeGlobalVersionId, planTermsFor } from './pricing';
 import { resolveCheckoutPrice } from './pricing-engine-db';
+import {
+  grantPurchasedCredits,
+  grantSubscriptionAllowance,
+  rateForAccount,
+  reversePurchasedCredits,
+} from './credits/service';
+import { priceForCredits, quantityProblem } from './credits/rates';
 
 /**
  * Billing and credits (spec Part 3). One signing request costs one credit. Credits come from
@@ -615,6 +622,18 @@ export const checkoutInput = z.discriminatedUnion('kind', [
     planCode: z.string().min(1).max(64),
     countryCode: shopCountry,
   }),
+  z.object({
+    kind: z.literal('document_credits'),
+    credits: z.number().int().positive().max(10_000_000),
+    countryCode: shopCountry,
+    /** Where to send the buyer back (a document or tool they were working on). */
+    returnPath: z
+      .string()
+      .max(300)
+      .regex(/^\/app\/[^\s]*$/)
+      .refine((v) => !v.startsWith('//'))
+      .nullish(),
+  }),
 ]);
 
 interface LocalPrice {
@@ -709,7 +728,33 @@ export async function beginCheckout(
     let mode: CheckoutPlan['mode'] = 'payment';
     let documentId: string | null = null;
 
-    if (input.kind === 'credits') {
+    if (input.kind === 'document_credits') {
+      // The amount is computed here from the published rate; the browser only sends a quantity.
+      const { rate } = await rateForAccount(tx, acct?.billingCountry ?? null);
+      const problem = quantityProblem(rate, input.credits);
+      if (problem) throw new AppError('invalid', problem);
+      const amount = priceForCredits(rate, input.credits);
+      const n = input.credits.toLocaleString('en-US');
+      plan = {
+        name: `Signature Tender: ${n} Document Credits`,
+        description: `${n} Document Credits for eligible document signing and document tools. Credits are not cash and cannot be withdrawn.`,
+        amountCents: amount,
+        currency: rate.currency,
+      };
+      values = {
+        workspaceId,
+        kind: 'document_credits',
+        description: `${n} Document Credits`,
+        credits: 0,
+        documentCredits: input.credits,
+        amountCents: amount,
+        currency: rate.currency,
+        creditRateVersionId: rate.id,
+        returnPath: input.returnPath ?? null,
+        billingCountry: country,
+        createdBy: actor.userId,
+      };
+    } else if (input.kind === 'credits') {
       const [price] = await tx
         .select()
         .from(schema.prices)
@@ -1180,6 +1225,10 @@ export async function applyCheckoutCompleted(
       paymentId: p.id,
       note: p.description,
     });
+    if (p.kind === 'document_credits') {
+      await grantPurchasedCredits(tx, p);
+      return { action: 'granted', workspaceId: p.workspaceId, credits: p.documentCredits };
+    }
     if (p.kind === 'request' && p.requestId && p.dispatchAs)
       return {
         action: 'dispatch',
@@ -1430,6 +1479,17 @@ export async function applyInvoice(db: Database, f: InvoiceFacts) {
       });
     }
 
+    // Document Credits included with the plan (founder-approved allowances only; none by default).
+    if (plan)
+      await grantSubscriptionAllowance(tx, {
+        workspaceId,
+        invoiceId: f.invoiceId,
+        planCode: plan.code,
+        planName: plan.name,
+        billingReason: f.billingReason,
+        periodEnd: f.periodEnd,
+      });
+
     // Allowance comes from the subscriber's saved terms, not the plan's current public price.
     const terms = plan ? await planTermsFor(tx, acct, plan.code) : null;
     const included = terms?.includedRequests ?? null;
@@ -1514,6 +1574,19 @@ export async function applyReversal(
       status === 'refunded' || status === 'disputed'
         ? await reverseReferralForPayment(tx, p.id, f.kind)
         : [];
+    if (p.kind === 'document_credits') {
+      const doc = p.documentCredits;
+      const full = f.kind === 'dispute' || refunded >= p.amountCents;
+      const docTarget = full ? doc : Math.floor((doc * refunded) / Math.max(1, p.amountCents));
+      const r = await reversePurchasedCredits(
+        tx,
+        p,
+        docTarget,
+        `docreversal:${p.id}:${f.kind}:${f.kind === 'refund' ? refunded : (f.disputeId ?? '')}`,
+        f.kind === 'refund' ? 'Refunded credit purchase' : 'Disputed credit purchase',
+      );
+      return { reversed: r.reversed, found: true, referralNotices };
+    }
     if (!p.credits) return { reversed: 0, found: true, referralNotices };
     await lockCredits(tx, p.workspaceId);
     const [{ done } = { done: 0 }] = await tx
@@ -1595,10 +1668,31 @@ export async function getCheckoutStatus(db: Database, actor: ActorContext, sessi
       documentId = r?.documentId ?? null;
       requestStatus = r?.status ?? null;
     }
+    let documentCredits: { purchased: number; before: number; after: number } | null = null;
+    if (p.kind === 'document_credits') {
+      // Balance just before and after this purchase was added, from the ledger order.
+      const [r] = (await tx.execute(sql`
+        with me as (select seq from document_credit_ledger where payment_id = ${p.id}::uuid and entry_type = 'purchase' limit 1)
+        select (select seq from me) as seq,
+          coalesce((select sum(delta) from document_credit_ledger l where l.workspace_id = ${p.workspaceId}::uuid
+            and l.seq <= (select seq from me)), 0)::int as after`)) as unknown as {
+        seq: number | null;
+        after: number;
+      }[];
+      if (r?.seq)
+        documentCredits = {
+          purchased: p.documentCredits,
+          before: r.after - p.documentCredits,
+          after: r.after,
+        };
+    }
     return {
       kind: p.kind,
       status: p.status,
       description: p.description,
+      documentCredits,
+      purchasedCredits: p.documentCredits,
+      returnPath: p.returnPath,
       credits: p.credits,
       amountCents: p.amountCents,
       currency: p.currency,

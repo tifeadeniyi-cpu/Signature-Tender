@@ -1,6 +1,13 @@
 import 'server-only';
 import { cache } from 'react';
-import { getConfigValue, isFeatureEnabled, TOOLS, toolAvailable } from '@st/core';
+import {
+  getConfigValue,
+  isFeatureEnabled,
+  packageOptions,
+  publicUsdRate,
+  TOOLS,
+  toolAvailable,
+} from '@st/core';
 import { db } from './db';
 import { env } from './env';
 import { toolFlags } from './document-tools';
@@ -35,7 +42,24 @@ export const getCreditProposal = cache(async (): Promise<CreditProposal | null> 
     'document_credits.proposal',
     null,
   ).catch(() => null);
-  return v && Array.isArray(v.packages) ? v : null;
+  if (!v || !Array.isArray(v.packages)) return null;
+  // The published sale rate is authoritative (10 credits = $0.10): public packages always match
+  // what the purchase page charges.
+  const usd = await publicUsdRate(db()).catch(() => null);
+  if (!usd) return v;
+  const uses = new Map(v.packages.map((p) => [p.credits, p.use]));
+  return {
+    ...v,
+    referenceCents: usd.per100Minor / 100,
+    currency: 'USD',
+    packages: packageOptions(usd)
+      .slice(0, 6)
+      .map((p) => ({
+        credits: p.credits,
+        amountCents: p.amountMinor,
+        use: uses.get(p.credits) ?? '',
+      })),
+  };
 });
 
 export type ToolState = 'available' | 'coming_soon';

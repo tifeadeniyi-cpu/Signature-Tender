@@ -21,6 +21,10 @@ import { Alert, Badge } from '@/components/ui/feedback';
 import { cn } from '@/lib/cn';
 import { ActionButton } from './billing-buttons';
 import { buyCreditsAction, changePlanAction, openPortalAction, subscribeAction } from './actions';
+import { BillingV2Page } from './billing-v2-page';
+import { appV2Enabled } from '@/lib/app-v2';
+import { env } from '@/lib/env';
+import { isFeatureEnabled } from '@st/core';
 
 export const metadata = { title: 'Billing & Credits' };
 
@@ -69,9 +73,32 @@ const LEDGER_LABEL: Record<string, string> = {
 export default async function BillingPage({
   searchParams,
 }: {
-  searchParams: Promise<{ tab?: string; q?: string; status?: string; from?: string; to?: string }>;
+  searchParams: Promise<{
+    tab?: string;
+    q?: string;
+    status?: string;
+    from?: string;
+    to?: string;
+    classic?: string;
+    period?: string;
+    type?: string;
+    pool?: string;
+    member?: string;
+    page?: string;
+    checkout?: string;
+    card?: string;
+  }>;
 }) {
   const sp = await searchParams;
+  // Billing & Credits redesign (staging): Document Credits for individuals and organizations.
+  if (
+    !sp.classic &&
+    (await appV2Enabled()) &&
+    (await isFeatureEnabled(db(), 'universal_document_credits_enabled', env().APP_ENV).catch(
+      () => false,
+    ))
+  )
+    return <BillingV2Page sp={sp} />;
   const tab: Tab = (TABS.find((t) => t.id === sp.tab)?.id ?? 'overview') as Tab;
   const { user, membership } = await requireWorkspace();
   const actor = { userId: user.id };
@@ -136,7 +163,7 @@ export default async function BillingPage({
           {TABS.map((t) => (
             <li key={t.id}>
               <Link
-                href={`/app/billing?tab=${t.id}`}
+                href={`/app/billing?tab=${t.id}${sp.classic ? '&classic=1' : ''}`}
                 aria-current={tab === t.id ? 'page' : undefined}
                 className={cn(
                   'block rounded-lg px-4 py-2 text-sm font-semibold',
