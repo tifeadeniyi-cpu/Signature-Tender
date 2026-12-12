@@ -26,6 +26,9 @@ import {
 import { FONT_BY_ID } from './families';
 import { renderDesign, toSvg, type FontProvider } from './render';
 import { assertSafeSvg, svgToJpeg, svgToPng } from './raster';
+import { toPdf } from './pdf';
+import { resolveCheckoutPrice } from '../pricing-engine-db';
+import type { Rendered } from './render';
 import { resolveStudioSettings, type StudioSettings } from './settings';
 
 export const STUDIO_SETTINGS_KEY = 'signature_studio.settings';
@@ -37,7 +40,7 @@ export async function getStudioSettings(db: Database): Promise<StudioSettings> {
 const uuid = z.string().uuid();
 const hashOf = (d: Design) => sha256Hex(`${RENDERER_VERSION}|${canonicalJson(d)}`);
 
-export type StudioFormat = 'png' | 'svg' | 'jpeg';
+export type StudioFormat = 'png' | 'svg' | 'pdf' | 'jpeg';
 
 // ---------------------------------------------------------------------------------------------
 // Rate limits and funnel events
@@ -84,7 +87,12 @@ export type StudioEvent = (typeof STUDIO_EVENTS)[number];
 export async function recordStudioEvent(
   db: Database,
   event: StudioEvent,
-  ctx: { userId?: string | null; guestHash?: string | null; designId?: string | null; props?: Record<string, string | number | boolean> } = {},
+  ctx: {
+    userId?: string | null;
+    guestHash?: string | null;
+    designId?: string | null;
+    props?: Record<string, string | number | boolean>;
+  } = {},
 ) {
   const props = Object.fromEntries(
     Object.entries(ctx.props ?? {})
@@ -106,7 +114,8 @@ export async function recordStudioEvent(
 function checkAllowed(d: Design, settings: StudioSettings) {
   if (d.text?.value && settings.disabledFonts.includes(d.text.font))
     throw new AppError('invalid', 'That font is not available right now. Choose another one.');
-  if (settings.disabledPens.includes(d.pen)) throw new AppError('invalid', 'That pen style is not available.');
+  if (settings.disabledPens.includes(d.pen))
+    throw new AppError('invalid', 'That pen style is not available.');
   for (const e of d.elements)
     if (settings.disabledElements.includes(e.type))
       throw new AppError('invalid', 'One of the signature elements is not available.');
@@ -128,7 +137,12 @@ export interface DraftInput {
 }
 
 /** Saves a draft for a user or guest. Purchased designs cannot be overwritten. */
-export async function saveDraft(db: Database, actor: StudioActor, input: DraftInput, settings: StudioSettings) {
+export async function saveDraft(
+  db: Database,
+  actor: StudioActor,
+  input: DraftInput,
+  settings: StudioSettings,
+) {
   const design = normalizeDesign(input.design);
   checkAllowed(design, settings);
   if (design.upload) await requireUpload(db, design.upload.ref);
@@ -185,15 +199,24 @@ function defaultName(d: Design) {
 export async function getDesign(db: Database, actor: StudioActor, id: string) {
   if (!uuid.safeParse(id).success) return null;
   return withStudio(db, actor, async (tx) => {
-    const [row] = await tx.select().from(schema.signatureDesigns).where(eq(schema.signatureDesigns.id, id));
+    const [row] = await tx
+      .select()
+      .from(schema.signatureDesigns)
+      .where(eq(schema.signatureDesigns.id, id));
     return row ?? null;
   });
 }
 
 /** After sign-in: moves this browser's guest drafts to the account. Returns how many moved. */
-export async function claimGuestDrafts(db: Database, userId: string, guestHash: string): Promise<number> {
+export async function claimGuestDrafts(
+  db: Database,
+  userId: string,
+  guestHash: string,
+): Promise<number> {
   return withStudio(db, { userId, guestHash }, async (tx) => {
-    const [r] = (await tx.execute(sql`select st_studio_claim(${guestHash}) as n`)) as unknown as { n: number }[];
+    const [r] = (await tx.execute(sql`select st_studio_claim(${guestHash}) as n`)) as unknown as {
+      n: number;
+    }[];
     return Number(r?.n ?? 0);
   });
 }
@@ -206,7 +229,12 @@ export async function claimGuestDrafts(db: Database, userId: string, guestHash: 
  * background. Only PNG is accepted here; the file is rebuilt with drawing chunks only (no
  * metadata), decoded to prove it is a real image, and kept in private storage.
  */
-export async function storeUpload(db: Database, storage: ObjectStorage, actor: StudioActor, bytes: Uint8Array) {
+export async function storeUpload(
+  db: Database,
+  storage: ObjectStorage,
+  actor: StudioActor,
+  bytes: Uint8Array,
+) {
   let png: Buffer;
   try {
     png = sanitizePng(bytes, { maxBytes: 3_000_000, maxSide: 2400 });
@@ -244,7 +272,10 @@ export async function storeUpload(db: Database, storage: ObjectStorage, actor: S
 
 async function requireUpload(db: Database, ref: string) {
   const found = await withStudioSystem(db, async (tx) => {
-    const [row] = await tx.select().from(schema.signatureUploads).where(eq(schema.signatureUploads.sha256, ref));
+    const [row] = await tx
+      .select()
+      .from(schema.signatureUploads)
+      .where(eq(schema.signatureUploads.sha256, ref));
     return row;
   });
   if (!found) throw new AppError('invalid', 'Upload the signature image again.');
@@ -255,7 +286,10 @@ async function requireUpload(db: Database, ref: string) {
 export async function readUpload(db: Database, storage: ObjectStorage, ref: string) {
   if (!/^[0-9a-f]{64}$/.test(ref)) return null;
   const row = await withStudioSystem(db, async (tx) => {
-    const [r] = await tx.select().from(schema.signatureUploads).where(eq(schema.signatureUploads.sha256, ref));
+    const [r] = await tx
+      .select()
+      .from(schema.signatureUploads)
+      .where(eq(schema.signatureUploads.sha256, ref));
     return r;
   });
   if (!row) return null;
@@ -290,15 +324,45 @@ export interface StudioCheckoutPlan {
  * Freezes the design exactly as the customer approved it and records a pending purchase with the
  * price fixed from settings. The webhook unlocks it only if Stripe's paid amount matches.
  */
+/**
+ * The Studio price for a customer's country. Uses the approved country price for the
+ * `studio_design` product when local checkout is switched on (`pricing.local_checkout`), exactly
+ * like other purchases; otherwise the Studio price from settings (US dollars).
+ */
+export async function studioPriceFor(
+  db: Database,
+  settings: StudioSettings,
+  countryCode: string | null | undefined,
+): Promise<{ amountCents: number; currency: string; local: boolean }> {
+  const base = { amountCents: settings.priceCents, currency: settings.currency, local: false };
+  if (!countryCode || countryCode === 'US') return base;
+  const r = await resolveCheckoutPrice(db, { productCode: 'studio_design', countryCode });
+  if (r.mode === 'unavailable')
+    throw new AppError('conflict', r.reason ?? 'Purchases are not available in your country.');
+  if ((r.mode !== 'country' && r.mode !== 'regional') || !r.purchasable || !r.priceVersionId)
+    return base;
+  const cfg = await getConfigValue<{ enabled?: boolean }>(db, 'pricing.local_checkout', {
+    enabled: false,
+  });
+  if (!cfg.enabled) return base;
+  return { amountCents: r.unitAmount, currency: r.currency, local: true };
+}
+
 export async function beginStudioCheckout(
   db: Database,
   userId: string,
   designId: string,
   settings: StudioSettings,
+  opts: { countryCode?: string | null } = {},
 ): Promise<StudioCheckoutPlan> {
   if (!settings.enabled || !settings.purchasesEnabled)
-    throw new AppError('conflict', 'Signature purchases are paused right now. Your design is saved.');
+    throw new AppError(
+      'conflict',
+      'Signature purchases are paused right now. Your design is saved.',
+    );
   if (!uuid.safeParse(designId).success) throw new AppError('not_found', 'Design not found');
+  // Settled on the server before the purchase row is written; the browser never sends amounts.
+  const price = await studioPriceFor(db, settings, opts.countryCode);
   return withStudio(db, { userId }, async (tx) => {
     const [row] = await tx
       .select()
@@ -306,11 +370,16 @@ export async function beginStudioCheckout(
       .where(eq(schema.signatureDesigns.id, designId))
       .for('update');
     if (!row || row.ownerUserId !== userId) throw new AppError('not_found', 'Design not found');
-    if (row.status !== 'draft') throw new AppError('conflict', 'You already own this design. Download it from your library.');
+    if (row.status !== 'draft')
+      throw new AppError('conflict', 'You already own this design. Download it from your library.');
     const design = normalizeDesign(row.design);
-    if (!hasContent(design)) throw new AppError('invalid', 'Create your signature before checking out.');
+    if (!hasContent(design))
+      throw new AppError('invalid', 'Create your signature before checking out.');
     checkAllowed(design, settings);
-    const [me] = await tx.select({ email: schema.user.email }).from(schema.user).where(eq(schema.user.id, userId));
+    const [me] = await tx
+      .select({ email: schema.user.email })
+      .from(schema.user)
+      .where(eq(schema.user.id, userId));
     const [p] = await tx
       .insert(schema.signaturePurchases)
       .values({
@@ -319,40 +388,61 @@ export async function beginStudioCheckout(
         designHash: hashOf(design),
         ownerUserId: userId,
         customerEmail: me?.email ?? null,
-        amountCents: settings.priceCents,
-        currency: settings.currency,
+        amountCents: price.amountCents,
+        currency: price.currency,
       })
       .returning({ id: schema.signaturePurchases.id });
     return {
       purchaseId: p!.id,
       designId: row.id,
-      amountCents: settings.priceCents,
-      currency: settings.currency,
+      amountCents: price.amountCents,
+      currency: price.currency,
       customerEmail: me?.email ?? '',
-      productName: design.kind === 'initials' ? 'Custom Handwritten Initials' : 'Custom Handwritten Signature',
+      productName:
+        design.kind === 'initials' ? 'Custom Handwritten Initials' : 'Custom Handwritten Signature',
       description: `One finalized ${design.kind === 'initials' ? 'initials' : 'signature'} design (${styleLabel(design)}). One-time purchase with repeat downloads.`,
     };
   });
 }
 
-export async function attachStudioCheckout(db: Database, userId: string, purchaseId: string, sessionId: string) {
+export async function attachStudioCheckout(
+  db: Database,
+  userId: string,
+  purchaseId: string,
+  sessionId: string,
+) {
   if (!/^cs_[A-Za-z0-9_]+$/.test(sessionId)) throw new Error('Invalid Checkout session id');
   await withStudio(db, { userId }, async (tx) => {
     const [p] = await tx
       .update(schema.signaturePurchases)
       .set({ stripeCheckoutSessionId: sessionId, updatedAt: new Date() })
-      .where(and(eq(schema.signaturePurchases.id, purchaseId), eq(schema.signaturePurchases.paymentStatus, 'pending')))
+      .where(
+        and(
+          eq(schema.signaturePurchases.id, purchaseId),
+          eq(schema.signaturePurchases.paymentStatus, 'pending'),
+        ),
+      )
       .returning({ id: schema.signaturePurchases.id });
     if (!p) throw new AppError('not_found', 'Purchase not found');
   });
 }
 
-export async function abandonStudioCheckout(db: Database, userId: string, purchaseId: string, reason: string) {
+export async function abandonStudioCheckout(
+  db: Database,
+  userId: string,
+  purchaseId: string,
+  reason: string,
+) {
   await withStudio(db, { userId }, async (tx) => {
     await tx
       .update(schema.signaturePurchases)
       .set({ paymentStatus: 'failed', failureReason: reason.slice(0, 300), updatedAt: new Date() })
-      .where(and(eq(schema.signaturePurchases.id, purchaseId), eq(schema.signaturePurchases.paymentStatus, 'pending')));
+      .where(
+        and(
+          eq(schema.signaturePurchases.id, purchaseId),
+          eq(schema.signaturePurchases.paymentStatus, 'pending'),
+        ),
+      );
   });
 }
 
@@ -376,7 +466,10 @@ export type StudioCheckoutOutcome =
  * Safe to call any number of times. A second payment for an already-owned design is marked
  * `duplicate` and handed back so the caller refunds it.
  */
-export async function applyStudioCheckoutCompleted(db: Database, f: StudioCheckoutFacts): Promise<StudioCheckoutOutcome> {
+export async function applyStudioCheckoutCompleted(
+  db: Database,
+  f: StudioCheckoutFacts,
+): Promise<StudioCheckoutOutcome> {
   return withBillingSystem(db, async (tx) => {
     const [p] = await tx
       .select()
@@ -387,12 +480,22 @@ export async function applyStudioCheckoutCompleted(db: Database, f: StudioChecko
     if (f.paymentStatus !== 'paid') {
       await tx
         .update(schema.signaturePurchases)
-        .set({ paymentStatus: 'processing', stripePaymentIntentId: f.paymentIntentId, updatedAt: new Date() })
-        .where(and(eq(schema.signaturePurchases.id, p.id), eq(schema.signaturePurchases.paymentStatus, 'pending')));
+        .set({
+          paymentStatus: 'processing',
+          stripePaymentIntentId: f.paymentIntentId,
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(schema.signaturePurchases.id, p.id),
+            eq(schema.signaturePurchases.paymentStatus, 'pending'),
+          ),
+        );
       return { action: 'none', reason: 'awaiting_settlement' };
     }
     const amountOk =
-      f.amountSubtotal === p.amountCents && (f.currency ?? '').toLowerCase() === p.currency.toLowerCase();
+      f.amountSubtotal === p.amountCents &&
+      (f.currency ?? '').toLowerCase() === p.currency.toLowerCase();
     if (!amountOk) {
       await tx
         .update(schema.signaturePurchases)
@@ -406,11 +509,19 @@ export async function applyStudioCheckoutCompleted(db: Database, f: StudioChecko
     }
     if (p.paymentStatus === 'paid' || p.paymentStatus === 'duplicate')
       return p.paymentStatus === 'paid'
-        ? { action: 'fulfil', purchaseId: p.id, designId: p.signatureDesignId, userId: p.ownerUserId }
+        ? {
+            action: 'fulfil',
+            purchaseId: p.id,
+            designId: p.signatureDesignId,
+            userId: p.ownerUserId,
+          }
         : { action: 'none', reason: 'already_handled' };
 
     const [active] = await tx
-      .select({ id: schema.signatureEntitlements.id, purchaseId: schema.signatureEntitlements.purchaseId })
+      .select({
+        id: schema.signatureEntitlements.id,
+        purchaseId: schema.signatureEntitlements.purchaseId,
+      })
       .from(schema.signatureEntitlements)
       .where(
         and(
@@ -453,10 +564,19 @@ export async function applyStudioCheckoutCompleted(db: Database, f: StudioChecko
         purchasedAt: now,
         updatedAt: now,
       })
-      .where(and(eq(schema.signatureDesigns.id, p.signatureDesignId), eq(schema.signatureDesigns.status, 'draft')));
+      .where(
+        and(
+          eq(schema.signatureDesigns.id, p.signatureDesignId),
+          eq(schema.signatureDesigns.status, 'draft'),
+        ),
+      );
     await tx
       .insert(schema.signatureEntitlements)
-      .values({ signatureDesignId: p.signatureDesignId, purchaseId: p.id, ownerUserId: p.ownerUserId })
+      .values({
+        signatureDesignId: p.signatureDesignId,
+        purchaseId: p.id,
+        ownerUserId: p.ownerUserId,
+      })
       .onConflictDoNothing();
     await tx.insert(schema.auditEvents).values({
       workspaceId: null,
@@ -466,12 +586,21 @@ export async function applyStudioCheckoutCompleted(db: Database, f: StudioChecko
       targetId: p.id,
       metadata: { amountCents: p.amountCents, currency: p.currency, designId: p.signatureDesignId },
     });
-    return { action: 'fulfil', purchaseId: p.id, designId: p.signatureDesignId, userId: p.ownerUserId };
+    return {
+      action: 'fulfil',
+      purchaseId: p.id,
+      designId: p.signatureDesignId,
+      userId: p.ownerUserId,
+    };
   });
 }
 
 /** Checkout expired or an async payment failed: nothing is unlocked and the design stays a draft. */
-export async function applyStudioCheckoutClosed(db: Database, sessionId: string, status: 'expired' | 'failed') {
+export async function applyStudioCheckoutClosed(
+  db: Database,
+  sessionId: string,
+  status: 'expired' | 'failed',
+) {
   return withBillingSystem(db, async (tx) => {
     const [row] = await tx
       .update(schema.signaturePurchases)
@@ -524,7 +653,12 @@ export async function applyStudioReversal(
     await tx
       .update(schema.signatureEntitlements)
       .set({ accessStatus: 'revoked', revokedAt: new Date(), revokeReason: f.kind })
-      .where(and(eq(schema.signatureEntitlements.purchaseId, p.id), eq(schema.signatureEntitlements.accessStatus, 'active')));
+      .where(
+        and(
+          eq(schema.signatureEntitlements.purchaseId, p.id),
+          eq(schema.signatureEntitlements.accessStatus, 'active'),
+        ),
+      );
     await tx.insert(schema.auditEvents).values({
       workspaceId: null,
       actorUserId: null,
@@ -541,9 +675,17 @@ export async function applyStudioReversal(
 export async function getStudioCheckoutStatus(db: Database, userId: string, purchaseId: string) {
   if (!uuid.safeParse(purchaseId).success) return null;
   return withStudio(db, { userId }, async (tx) => {
-    const [p] = await tx.select().from(schema.signaturePurchases).where(eq(schema.signaturePurchases.id, purchaseId));
+    const [p] = await tx
+      .select()
+      .from(schema.signaturePurchases)
+      .where(eq(schema.signaturePurchases.id, purchaseId));
     if (!p) return null;
-    return { status: p.paymentStatus, designId: p.signatureDesignId, amountCents: p.amountCents, currency: p.currency };
+    return {
+      status: p.paymentStatus,
+      designId: p.signatureDesignId,
+      amountCents: p.amountCents,
+      currency: p.currency,
+    };
   });
 }
 
@@ -558,7 +700,8 @@ export interface RenderDeps {
 async function renderSnapshot(db: Database, deps: RenderDeps, snapshot: Design) {
   const fonts = await deps.fonts(snapshot.text?.font ? [snapshot.text.font] : []);
   const r = renderDesign(snapshot, fonts);
-  if (r.missingFonts.length) throw new Error(`Font not available on the server: ${r.missingFonts.join(', ')}`);
+  if (r.missingFonts.length)
+    throw new Error(`Font not available on the server: ${r.missingFonts.join(', ')}`);
   let href: string | undefined;
   if (snapshot.upload) {
     const bytes = await readUpload(db, deps.storage, snapshot.upload.ref);
@@ -569,6 +712,17 @@ async function renderSnapshot(db: Database, deps: RenderDeps, snapshot: Design) 
 }
 
 const JPEG_BACKGROUNDS = ['#FFFFFF', '#FFF9F2', '#F6F0E7'];
+
+/** The uploaded PNG bytes for each image in the artwork (from the data URL the render uses). */
+async function pngImages(r: Rendered, imageHref: (ref: string) => string | undefined) {
+  const out = new Map<string, Uint8Array>();
+  for (const img of r.images) {
+    const href = imageHref(img.ref);
+    const m = href?.match(/^data:image\/png;base64,(.+)$/);
+    if (m) out.set(img.ref, Buffer.from(m[1]!, 'base64'));
+  }
+  return out;
+}
 
 /**
  * Renders and stores the purchased files (PNG, SVG when the design is pure vector, JPEG on white)
@@ -583,16 +737,24 @@ export async function generateStudioAssets(
   opts: { jpegBackground?: string; only?: StudioFormat } = {},
 ) {
   const p = await withStudioSystem(db, async (tx) => {
-    const [row] = await tx.select().from(schema.signaturePurchases).where(eq(schema.signaturePurchases.id, purchaseId));
+    const [row] = await tx
+      .select()
+      .from(schema.signaturePurchases)
+      .where(eq(schema.signaturePurchases.id, purchaseId));
     return row;
   });
-  if (!p || p.paymentStatus !== 'paid') throw new AppError('forbidden', 'This purchase is not paid.');
+  if (!p || p.paymentStatus !== 'paid')
+    throw new AppError('forbidden', 'This purchase is not paid.');
   const snapshot = normalizeDesign(p.designSnapshot);
   const formats = availableFormats(snapshot).filter((f) => !opts.only || f === opts.only);
   const bg = (opts.jpegBackground ?? '#FFFFFF').toUpperCase();
-  if (!JPEG_BACKGROUNDS.includes(bg)) throw new AppError('invalid', 'Choose an available JPEG background.');
+  if (!JPEG_BACKGROUNDS.includes(bg))
+    throw new AppError('invalid', 'Choose an available JPEG background.');
   const existing = await withStudioSystem(db, (tx) =>
-    tx.select().from(schema.signatureAssets).where(eq(schema.signatureAssets.purchaseId, purchaseId)),
+    tx
+      .select()
+      .from(schema.signatureAssets)
+      .where(eq(schema.signatureAssets.purchaseId, purchaseId)),
   );
   let rendered: Awaited<ReturnType<typeof renderSnapshot>> | null = null;
   const results: { format: StudioFormat; ok: boolean }[] = [];
@@ -618,6 +780,15 @@ export async function generateStudioAssets(
         width = Number(m?.[1] ?? 0);
         height = Number(m?.[2] ?? 0);
         contentType = 'image/svg+xml';
+      } else if (format === 'pdf') {
+        body = await toPdf(r, {
+          images: await pngImages(r, imageHref),
+          title: 'Signature artwork',
+        });
+        const m = toSvg(r, { imageHref }).match(/width="(\d+)" height="(\d+)"/);
+        width = Number(m?.[1] ?? 0);
+        height = Number(m?.[2] ?? 0);
+        contentType = 'application/pdf';
       } else if (format === 'png') {
         const out = svgToPng(toSvg(r, { imageHref }), settings.exportWidth);
         body = out.png;
@@ -652,7 +823,11 @@ export async function generateStudioAssets(
             generatedAt: new Date(),
           })
           .onConflictDoUpdate({
-            target: [schema.signatureAssets.purchaseId, schema.signatureAssets.format, schema.signatureAssets.background],
+            target: [
+              schema.signatureAssets.purchaseId,
+              schema.signatureAssets.format,
+              schema.signatureAssets.background,
+            ],
             set: {
               status: 'ready',
               storageReference: key,
@@ -674,10 +849,27 @@ export async function generateStudioAssets(
       await withStudioSystem(db, (tx) =>
         tx
           .insert(schema.signatureAssets)
-          .values({ signatureDesignId: p.signatureDesignId, purchaseId, format, background, status: 'failed', error: message, attempts: 1 })
+          .values({
+            signatureDesignId: p.signatureDesignId,
+            purchaseId,
+            format,
+            background,
+            status: 'failed',
+            error: message,
+            attempts: 1,
+          })
           .onConflictDoUpdate({
-            target: [schema.signatureAssets.purchaseId, schema.signatureAssets.format, schema.signatureAssets.background],
-            set: { status: 'failed', error: message, attempts: sql`${schema.signatureAssets.attempts} + 1`, updatedAt: new Date() },
+            target: [
+              schema.signatureAssets.purchaseId,
+              schema.signatureAssets.format,
+              schema.signatureAssets.background,
+            ],
+            set: {
+              status: 'failed',
+              error: message,
+              attempts: sql`${schema.signatureAssets.attempts} + 1`,
+              updatedAt: new Date(),
+            },
           }),
       );
       results.push({ format, ok: false });
@@ -691,7 +883,12 @@ async function entitlementFor(tx: Tx, designId: string) {
   const [e] = await tx
     .select()
     .from(schema.signatureEntitlements)
-    .where(and(eq(schema.signatureEntitlements.signatureDesignId, designId), eq(schema.signatureEntitlements.accessStatus, 'active')));
+    .where(
+      and(
+        eq(schema.signatureEntitlements.signatureDesignId, designId),
+        eq(schema.signatureEntitlements.accessStatus, 'active'),
+      ),
+    );
   return e ?? null;
 }
 
@@ -701,17 +898,33 @@ function retentionOk(purchasedAt: Date | null, settings: StudioSettings) {
 }
 
 /** Everything the download window needs for one purchased design. */
-export async function getPurchasedDesign(db: Database, userId: string, designId: string, settings: StudioSettings) {
+export async function getPurchasedDesign(
+  db: Database,
+  userId: string,
+  designId: string,
+  settings: StudioSettings,
+) {
   if (!uuid.safeParse(designId).success) return null;
   return withStudio(db, { userId }, async (tx) => {
-    const [d] = await tx.select().from(schema.signatureDesigns).where(eq(schema.signatureDesigns.id, designId));
+    const [d] = await tx
+      .select()
+      .from(schema.signatureDesigns)
+      .where(eq(schema.signatureDesigns.id, designId));
     if (!d || d.ownerUserId !== userId) return null;
     const ent = await entitlementFor(tx, designId);
     const purchase = ent
-      ? (await tx.select().from(schema.signaturePurchases).where(eq(schema.signaturePurchases.id, ent.purchaseId)))[0]
+      ? (
+          await tx
+            .select()
+            .from(schema.signaturePurchases)
+            .where(eq(schema.signaturePurchases.id, ent.purchaseId))
+        )[0]
       : null;
     const assets = ent
-      ? await tx.select().from(schema.signatureAssets).where(eq(schema.signatureAssets.purchaseId, ent.purchaseId))
+      ? await tx
+          .select()
+          .from(schema.signatureAssets)
+          .where(eq(schema.signatureAssets.purchaseId, ent.purchaseId))
       : [];
     const design = normalizeDesign(d.design);
     return {
@@ -741,9 +954,12 @@ export async function readStudioAsset(
   opts: { jpegBackground?: string; via?: string } = {},
 ) {
   const info = await getPurchasedDesign(db, userId, designId, settings);
-  if (!info?.entitlement || !info.purchase) throw new AppError('forbidden', 'Buy this design to download it.');
-  if (!info.formats.includes(format)) throw new AppError('invalid', 'That format is not available for this design.');
-  if (!info.retained) throw new AppError('conflict', 'The download period for this design has ended.');
+  if (!info?.entitlement || !info.purchase)
+    throw new AppError('forbidden', 'Buy this design to download it.');
+  if (!info.formats.includes(format))
+    throw new AppError('invalid', 'That format is not available for this design.');
+  if (!info.retained)
+    throw new AppError('conflict', 'The download period for this design has ended.');
   const background = format === 'jpeg' ? (opts.jpegBackground ?? '#FFFFFF').toUpperCase() : '';
   const find = async () =>
     withStudioSystem(db, async (tx) => {
@@ -761,7 +977,10 @@ export async function readStudioAsset(
     });
   let asset = await find();
   if (!asset || asset.status !== 'ready') {
-    await generateStudioAssets(db, deps, info.purchase.id, settings, { only: format, jpegBackground: background || undefined });
+    await generateStudioAssets(db, deps, info.purchase.id, settings, {
+      only: format,
+      jpegBackground: background || undefined,
+    });
     asset = await find();
   }
   const log = (result: string) =>
@@ -776,7 +995,10 @@ export async function readStudioAsset(
     );
   if (!asset || asset.status !== 'ready' || !asset.storageReference) {
     await log('failed');
-    throw new AppError('conflict', 'We could not prepare this file just now. Please try again in a moment. You will not be charged again.');
+    throw new AppError(
+      'conflict',
+      'We could not prepare this file just now. Please try again in a moment. You will not be charged again.',
+    );
   }
   const body = await deps.storage.get(asset.storageReference);
   if (sha256Hex(body) !== asset.contentHash) {
@@ -786,13 +1008,26 @@ export async function readStudioAsset(
   await log('ok');
   return {
     body: Buffer.from(body),
-    contentType: format === 'svg' ? 'image/svg+xml' : format === 'png' ? 'image/png' : 'image/jpeg',
+    contentType:
+      format === 'svg'
+        ? 'image/svg+xml'
+        : format === 'png'
+          ? 'image/png'
+          : format === 'pdf'
+            ? 'application/pdf'
+            : 'image/jpeg',
     filename: `${slug(info.design.displayName)}.${format === 'jpeg' ? 'jpg' : format}`,
   };
 }
 
 export function slug(s: string) {
-  return s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'signature';
+  return (
+    s
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 40) || 'signature'
+  );
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -803,22 +1038,39 @@ export async function listLibrary(db: Database, userId: string) {
     const designs = await tx
       .select()
       .from(schema.signatureDesigns)
-      .where(and(eq(schema.signatureDesigns.ownerUserId, userId), ne(schema.signatureDesigns.status, 'archived')))
+      .where(
+        and(
+          eq(schema.signatureDesigns.ownerUserId, userId),
+          ne(schema.signatureDesigns.status, 'archived'),
+        ),
+      )
       .orderBy(desc(schema.signatureDesigns.updatedAt));
     const ents = designs.length
       ? await tx
           .select()
           .from(schema.signatureEntitlements)
-          .where(inArray(schema.signatureEntitlements.signatureDesignId, designs.map((d) => d.id)))
+          .where(
+            inArray(
+              schema.signatureEntitlements.signatureDesignId,
+              designs.map((d) => d.id),
+            ),
+          )
       : [];
     const purchases = ents.length
       ? await tx
           .select()
           .from(schema.signaturePurchases)
-          .where(inArray(schema.signaturePurchases.id, ents.map((e) => e.purchaseId)))
+          .where(
+            inArray(
+              schema.signaturePurchases.id,
+              ents.map((e) => e.purchaseId),
+            ),
+          )
       : [];
     return designs.map((d) => {
-      const ent = ents.find((e) => e.signatureDesignId === d.id && e.accessStatus === 'active') ?? ents.find((e) => e.signatureDesignId === d.id);
+      const ent =
+        ents.find((e) => e.signatureDesignId === d.id && e.accessStatus === 'active') ??
+        ents.find((e) => e.signatureDesignId === d.id);
       const purchase = ent ? purchases.find((p) => p.id === ent.purchaseId) : undefined;
       const design = normalizeDesign(d.design);
       return {
@@ -834,6 +1086,8 @@ export async function listLibrary(db: Database, userId: string) {
         purchasedAt: purchase?.purchasedAt ?? null,
         purchaseId: purchase?.id ?? null,
         access: ent?.accessStatus ?? null,
+        method: design.method,
+        archivedAt: d.archivedAt,
       };
     });
   });
@@ -848,7 +1102,9 @@ export async function renameDesign(db: Database, userId: string, id: string, nam
     tx
       .update(schema.signatureDesigns)
       .set({ displayName: n, updatedAt: new Date() })
-      .where(and(eq(schema.signatureDesigns.id, id), eq(schema.signatureDesigns.ownerUserId, userId))),
+      .where(
+        and(eq(schema.signatureDesigns.id, id), eq(schema.signatureDesigns.ownerUserId, userId)),
+      ),
   );
 }
 
@@ -856,25 +1112,50 @@ export async function renameDesign(db: Database, userId: string, id: string, nam
 export async function setDefaultDesign(db: Database, userId: string, id: string) {
   if (!uuid.safeParse(id).success) throw new AppError('not_found', 'Design not found');
   await withStudio(db, { userId }, async (tx) => {
-    const [d] = await tx.select().from(schema.signatureDesigns).where(eq(schema.signatureDesigns.id, id));
+    const [d] = await tx
+      .select()
+      .from(schema.signatureDesigns)
+      .where(eq(schema.signatureDesigns.id, id));
     if (!d || d.ownerUserId !== userId) throw new AppError('not_found', 'Design not found');
     if (d.status !== 'purchased' || !(await entitlementFor(tx, id)))
       throw new AppError('conflict', 'Buy this design before making it your default.');
     await tx
       .update(schema.signatureDesigns)
       .set({ isDefault: false })
-      .where(and(eq(schema.signatureDesigns.ownerUserId, userId), eq(schema.signatureDesigns.kind, d.kind), eq(schema.signatureDesigns.isDefault, true)));
-    await tx.update(schema.signatureDesigns).set({ isDefault: true }).where(eq(schema.signatureDesigns.id, id));
+      .where(
+        and(
+          eq(schema.signatureDesigns.ownerUserId, userId),
+          eq(schema.signatureDesigns.kind, d.kind),
+          eq(schema.signatureDesigns.isDefault, true),
+        ),
+      );
+    await tx
+      .update(schema.signatureDesigns)
+      .set({ isDefault: true })
+      .where(eq(schema.signatureDesigns.id, id));
   });
 }
 
 /** Copies a design into a new draft. The original (and its purchase) is untouched. */
-export async function duplicateDesign(db: Database, userId: string, id: string, settings: StudioSettings) {
+export async function duplicateDesign(
+  db: Database,
+  userId: string,
+  id: string,
+  settings: StudioSettings,
+) {
   const d = await getDesign(db, { userId }, id);
   if (!d || d.ownerUserId !== userId) throw new AppError('not_found', 'Design not found');
-  const copy = await saveDraft(db, { userId }, { design: d.design, displayName: `${d.displayName} (copy)`.slice(0, 60) }, settings);
+  const copy = await saveDraft(
+    db,
+    { userId },
+    { design: d.design, displayName: `${d.displayName} (copy)`.slice(0, 60) },
+    settings,
+  );
   await withStudio(db, { userId }, (tx) =>
-    tx.update(schema.signatureDesigns).set({ duplicatedFrom: d.id }).where(eq(schema.signatureDesigns.id, copy.id)),
+    tx
+      .update(schema.signatureDesigns)
+      .set({ duplicatedFrom: d.id })
+      .where(eq(schema.signatureDesigns.id, copy.id)),
   );
   return copy;
 }
@@ -886,7 +1167,10 @@ export async function duplicateDesign(db: Database, userId: string, id: string, 
 export async function deleteDesign(db: Database, userId: string, id: string) {
   if (!uuid.safeParse(id).success) throw new AppError('not_found', 'Design not found');
   await withStudio(db, { userId }, async (tx) => {
-    const [d] = await tx.select().from(schema.signatureDesigns).where(eq(schema.signatureDesigns.id, id));
+    const [d] = await tx
+      .select()
+      .from(schema.signatureDesigns)
+      .where(eq(schema.signatureDesigns.id, id));
     if (!d || d.ownerUserId !== userId) throw new AppError('not_found', 'Design not found');
     if (d.status === 'draft') {
       const [hasPurchase] = await tx
@@ -901,22 +1185,55 @@ export async function deleteDesign(db: Database, userId: string, id: string) {
     }
     await tx
       .update(schema.signatureDesigns)
-      .set({ status: d.status === 'draft' ? 'draft' : 'archived', isDefault: false, updatedAt: new Date() })
+      .set({
+        status: d.status === 'draft' ? 'draft' : 'archived',
+        isDefault: false,
+        updatedAt: new Date(),
+      })
       .where(eq(schema.signatureDesigns.id, id));
     if (d.status === 'draft') {
       // A draft with an abandoned checkout keeps its row for the purchase record but leaves the list.
-      await tx.execute(sql`update signature_designs set display_name = display_name where id = ${id}`);
+      await tx.execute(
+        sql`update signature_designs set display_name = display_name where id = ${id}`,
+      );
     }
+  });
+}
+
+/** Archive or restore a design in My Signatures. Purchases and downloads are unaffected. */
+export async function archiveDesign(db: Database, userId: string, id: string, archived: boolean) {
+  if (!uuid.safeParse(id).success) throw new AppError('not_found', 'Design not found');
+  await withStudio(db, { userId }, async (tx) => {
+    const [d] = await tx
+      .select()
+      .from(schema.signatureDesigns)
+      .where(eq(schema.signatureDesigns.id, id));
+    if (!d || d.ownerUserId !== userId || d.status === 'archived')
+      throw new AppError('not_found', 'Design not found');
+    await tx
+      .update(schema.signatureDesigns)
+      .set({ archivedAt: archived ? new Date() : null, isDefault: archived ? false : d.isDefault })
+      .where(eq(schema.signatureDesigns.id, id));
   });
 }
 
 export async function getReceipt(db: Database, userId: string, purchaseId: string) {
   if (!uuid.safeParse(purchaseId).success) return null;
   return withStudio(db, { userId }, async (tx) => {
-    const [p] = await tx.select().from(schema.signaturePurchases).where(eq(schema.signaturePurchases.id, purchaseId));
+    const [p] = await tx
+      .select()
+      .from(schema.signaturePurchases)
+      .where(eq(schema.signaturePurchases.id, purchaseId));
     if (!p || p.ownerUserId !== userId) return null;
-    const [d] = await tx.select().from(schema.signatureDesigns).where(eq(schema.signatureDesigns.id, p.signatureDesignId));
-    return { purchase: p, designName: d?.displayName ?? 'Signature design', style: styleLabel(normalizeDesign(p.designSnapshot)) };
+    const [d] = await tx
+      .select()
+      .from(schema.signatureDesigns)
+      .where(eq(schema.signatureDesigns.id, p.signatureDesignId));
+    return {
+      purchase: p,
+      designName: d?.displayName ?? 'Signature design',
+      style: styleLabel(normalizeDesign(p.designSnapshot)),
+    };
   });
 }
 
@@ -934,16 +1251,35 @@ export async function listPurchases(db: Database, userId: string) {
         name: schema.signatureDesigns.displayName,
       })
       .from(schema.signaturePurchases)
-      .innerJoin(schema.signatureDesigns, eq(schema.signatureDesigns.id, schema.signaturePurchases.signatureDesignId))
-      .where(and(eq(schema.signaturePurchases.ownerUserId, userId), inArray(schema.signaturePurchases.paymentStatus, ['paid', 'refunded', 'disputed', 'duplicate'])))
+      .innerJoin(
+        schema.signatureDesigns,
+        eq(schema.signatureDesigns.id, schema.signaturePurchases.signatureDesignId),
+      )
+      .where(
+        and(
+          eq(schema.signaturePurchases.ownerUserId, userId),
+          inArray(schema.signaturePurchases.paymentStatus, [
+            'paid',
+            'refunded',
+            'disputed',
+            'duplicate',
+          ]),
+        ),
+      )
       .orderBy(desc(schema.signaturePurchases.createdAt)),
   );
 }
 
 /** Purchased designs with active access, for the document-signing studio. */
-export async function listSignableDesigns(db: Database, userId: string, kind: 'signature' | 'initials') {
+export async function listSignableDesigns(
+  db: Database,
+  userId: string,
+  kind: 'signature' | 'initials',
+) {
   const all = await listLibrary(db, userId);
-  return all.filter((d) => d.status === 'purchased' && d.access === 'active' && d.kind === kind);
+  return all.filter(
+    (d) => d.status === 'purchased' && d.access === 'active' && d.kind === kind && !d.archivedAt,
+  );
 }
 
 /**
@@ -962,11 +1298,23 @@ export async function purchasedDesignPng(
   const info = await getPurchasedDesign(db, userId, designId, settings);
   if (!info?.entitlement || info.design.status !== 'purchased')
     throw new AppError('forbidden', 'That signature is not in your library.');
-  if (info.snapshot.kind !== kind) throw new AppError('invalid', `Choose one of your ${kind === 'initials' ? 'initials' : 'signatures'}.`);
+  if (info.snapshot.kind !== kind)
+    throw new AppError(
+      'invalid',
+      `Choose one of your ${kind === 'initials' ? 'initials' : 'signatures'}.`,
+    );
   const { r, imageHref } = await renderSnapshot(db, deps, info.snapshot);
   const { png } = svgToPng(toSvg(r, { imageHref }), 1200);
   await withStudioSystem(db, (tx) =>
-    tx.insert(schema.signatureDownloads).values({ entitlementId: info.entitlement!.id, assetId: null, format: 'png', via: 'document_signing', result: 'ok' }),
+    tx
+      .insert(schema.signatureDownloads)
+      .values({
+        entitlementId: info.entitlement!.id,
+        assetId: null,
+        format: 'png',
+        via: 'document_signing',
+        result: 'ok',
+      }),
   );
   return png;
 }
@@ -978,9 +1326,14 @@ async function requireStaffAudit(tx: Tx, view: string) {
   await tx.execute(sql`select st_admin_require(${view})`);
 }
 
-export async function saveStudioSettings(db: Database, staffUserId: string, settings: StudioSettings) {
+export async function saveStudioSettings(
+  db: Database,
+  staffUserId: string,
+  settings: StudioSettings,
+) {
   const parsed = (await import('./settings')).studioSettingsSchema.parse(settings);
-  for (const f of parsed.disabledFonts) if (!(f in FONT_BY_ID)) throw new AppError('invalid', `Unknown font ${f}`);
+  for (const f of parsed.disabledFonts)
+    if (!(f in FONT_BY_ID)) throw new AppError('invalid', `Unknown font ${f}`);
   await withStudioSystem(
     db,
     async (tx) => {
@@ -1001,7 +1354,11 @@ export async function getStudioAdminReport(db: Database, staffUserId: string) {
         group by event`)) as unknown as { event: string; n: number; people: number }[];
       const totals = (await tx.execute(sql`
         select payment_status as status, count(*)::int as n, coalesce(sum(amount_cents), 0)::int as cents
-        from signature_purchases group by payment_status`)) as unknown as { status: string; n: number; cents: number }[];
+        from signature_purchases group by payment_status`)) as unknown as {
+        status: string;
+        n: number;
+        cents: number;
+      }[];
       const recent = await tx
         .select({
           id: schema.signaturePurchases.id,
@@ -1042,8 +1399,18 @@ export async function getStudioAdminReport(db: Database, staffUserId: string) {
 }
 
 /** Staff: re-run file generation for a paid purchase (never charges the customer). */
-export async function retryStudioAssets(db: Database, deps: RenderDeps, staffUserId: string, purchaseId: string, settings: StudioSettings) {
-  await withStudioSystem(db, (tx) => requireStaffAudit(tx, `signature_studio.retry:${purchaseId}`), staffUserId);
+export async function retryStudioAssets(
+  db: Database,
+  deps: RenderDeps,
+  staffUserId: string,
+  purchaseId: string,
+  settings: StudioSettings,
+) {
+  await withStudioSystem(
+    db,
+    (tx) => requireStaffAudit(tx, `signature_studio.retry:${purchaseId}`),
+    staffUserId,
+  );
   return generateStudioAssets(db, deps, purchaseId, settings);
 }
 

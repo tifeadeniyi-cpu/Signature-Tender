@@ -1,4 +1,5 @@
 'use server';
+import { getVisitorCountry } from '@/lib/market';
 import { revalidatePath } from 'next/cache';
 import { ZodError } from 'zod';
 import { AppError } from '@st/core';
@@ -8,6 +9,7 @@ import {
   attachStudioCheckout,
   beginStudioCheckout,
   deleteDesign,
+  archiveDesign,
   duplicateDesign,
   getPurchasedDesign,
   getStudioCheckoutStatus,
@@ -40,9 +42,13 @@ const SLOW_DOWN = 'You are doing that a lot. Please wait a few minutes and try a
 
 function fail(err: unknown): { ok: false; message: string } {
   if (err instanceof AppError) return { ok: false, message: err.message };
-  if (err instanceof ZodError) return { ok: false, message: err.issues[0]?.message ?? 'Check your design and try again.' };
+  if (err instanceof ZodError)
+    return { ok: false, message: err.issues[0]?.message ?? 'Check your design and try again.' };
   console.error('Signature Studio action failed', err);
-  return { ok: false, message: 'Something went wrong. Your design is still here; please try again.' };
+  return {
+    ok: false,
+    message: 'Something went wrong. Your design is still here; please try again.',
+  };
 }
 
 async function signedInUser() {
@@ -62,9 +68,20 @@ export async function saveStudioDraftAction(input: {
     if (!settings.enabled || (!userId && !settings.freePreview))
       return { ok: false, message: 'Sign in to save your design.' };
     const key = `draft:${userId ?? actor.guestHash}`;
-    if (!(await hitRateLimit(db(), key, settings.limits.draftSavesPerHour))) return { ok: false, message: SLOW_DOWN };
-    const r = await saveDraft(db(), actor, { id: input.id, design: input.design, displayName: input.name }, settings);
-    if (r.created) await recordStudioEvent(db(), 'design_started', { userId, guestHash: actor.guestHash, designId: r.id });
+    if (!(await hitRateLimit(db(), key, settings.limits.draftSavesPerHour)))
+      return { ok: false, message: SLOW_DOWN };
+    const r = await saveDraft(
+      db(),
+      actor,
+      { id: input.id, design: input.design, displayName: input.name },
+      settings,
+    );
+    if (r.created)
+      await recordStudioEvent(db(), 'design_started', {
+        userId,
+        guestHash: actor.guestHash,
+        designId: r.id,
+      });
     return { ok: true, id: r.id };
   } catch (err) {
     return fail(err);
@@ -75,15 +92,25 @@ export async function saveStudioDraftAction(input: {
  * Stores an uploaded signature. The browser has already cropped it, removed the background and
  * converted it to PNG; the server checks and rebuilds the PNG and keeps it private.
  */
-export async function uploadStudioImageAction(form: FormData): Promise<StudioResult<{ ref: string; w: number; h: number }>> {
+export async function uploadStudioImageAction(
+  form: FormData,
+): Promise<StudioResult<{ ref: string; w: number; h: number }>> {
   try {
     const settings = await studioSettings();
     const { actor, userId } = await studioActor(true);
-    if (!settings.enabled) return { ok: false, message: 'Signature Studio is not available right now.' };
+    if (!settings.enabled)
+      return { ok: false, message: 'Signature Studio is not available right now.' };
     const file = form.get('file');
     if (!(file instanceof File)) return { ok: false, message: 'Choose an image to upload.' };
-    if (file.size > 3_000_000) return { ok: false, message: 'That image is too large. Use one under 3 MB.' };
-    if (!(await hitRateLimit(db(), `upload:${userId ?? actor.guestHash}`, settings.limits.uploadsPerHour)))
+    if (file.size > 3_000_000)
+      return { ok: false, message: 'That image is too large. Use one under 3 MB.' };
+    if (
+      !(await hitRateLimit(
+        db(),
+        `upload:${userId ?? actor.guestHash}`,
+        settings.limits.uploadsPerHour,
+      ))
+    )
       return { ok: false, message: SLOW_DOWN };
     const r = await storeUpload(db(), storage(), actor, new Uint8Array(await file.arrayBuffer()));
     return { ok: true, ...r };
@@ -93,7 +120,10 @@ export async function uploadStudioImageAction(form: FormData): Promise<StudioRes
 }
 
 /** First-party funnel event. Only ids and short labels; never names or artwork. */
-export async function studioEventAction(event: string, props: Record<string, string | number | boolean> = {}) {
+export async function studioEventAction(
+  event: string,
+  props: Record<string, string | number | boolean> = {},
+) {
   if (!(STUDIO_EVENTS as readonly string[]).includes(event)) return;
   try {
     const { actor, userId } = await studioActor(false);
@@ -134,7 +164,8 @@ export async function continueToCheckoutAction(input: {
   };
 }
 
-const STRIPE_DOWN = 'We could not reach our payment provider. You have not been charged. Please try again.';
+const STRIPE_DOWN =
+  'We could not reach our payment provider. You have not been charged. Please try again.';
 
 export type StudioPayment =
   | { mode: 'popup'; purchaseId: string; clientSecret: string; publishableKey: string }
@@ -145,17 +176,29 @@ export type StudioPayment =
  * webhook. With a publishable key configured, Stripe's payment form opens in a pop-up on the
  * page (embedded Checkout); without one, the buyer goes to Stripe's hosted page and comes back.
  */
-export async function startStudioPaymentAction(designId: string): Promise<StudioResult<{ payment: StudioPayment }>> {
+export async function startStudioPaymentAction(
+  designId: string,
+): Promise<StudioResult<{ payment: StudioPayment }>> {
   const user = await signedInUser();
-  if (!user) return { ok: false, message: 'Your session has ended. Sign in again to pay; your design is saved.' };
+  if (!user)
+    return {
+      ok: false,
+      message: 'Your session has ended. Sign in again to pay; your design is saved.',
+    };
   const settings = await studioSettings();
   if (!(await paymentsAvailable()))
-    return { ok: false, message: 'Payments are not switched on yet. Your design is saved in your library.' };
+    return {
+      ok: false,
+      message: 'Payments are not switched on yet. Your design is saved in your library.',
+    };
   if (!(await hitRateLimit(db(), `checkout:${user.id}`, settings.limits.checkoutsPerHour)))
     return { ok: false, message: SLOW_DOWN };
   const publishableKey = stripePublishableKey();
   try {
-    const plan = await beginStudioCheckout(db(), user.id, designId, settings);
+    const { country } = await getVisitorCountry();
+    const plan = await beginStudioCheckout(db(), user.id, designId, settings, {
+      countryCode: country,
+    });
     try {
       const meta = { st_kind: 'signature_studio', st_purchase_id: plan.purchaseId };
       // Back to the return page on the site the buyer is using, so they stay signed in.
@@ -187,7 +230,9 @@ export async function startStudioPaymentAction(designId: string): Promise<Studio
               }
             : {
                 success_url: back,
-                cancel_url: await returnUrl(`/signature-studio/checkout/${plan.designId}?checkout=cancelled`),
+                cancel_url: await returnUrl(
+                  `/signature-studio/checkout/${plan.designId}?checkout=cancelled`,
+                ),
               }),
         },
         { idempotencyKey: `studio-checkout:${plan.purchaseId}` },
@@ -195,13 +240,26 @@ export async function startStudioPaymentAction(designId: string): Promise<Studio
       await attachStudioCheckout(db(), user.id, plan.purchaseId, session.id);
       if (publishableKey) {
         if (!session.client_secret) throw new Error('Stripe returned no client secret');
-        return { ok: true, payment: { mode: 'popup', purchaseId: plan.purchaseId, clientSecret: session.client_secret, publishableKey } };
+        return {
+          ok: true,
+          payment: {
+            mode: 'popup',
+            purchaseId: plan.purchaseId,
+            clientSecret: session.client_secret,
+            publishableKey,
+          },
+        };
       }
       if (!session.url) throw new Error('Stripe returned no checkout URL');
       return { ok: true, payment: { mode: 'redirect', url: session.url } };
     } catch (err) {
       console.error('Studio checkout failed', err);
-      await abandonStudioCheckout(db(), user.id, plan.purchaseId, err instanceof Error ? err.message : 'error');
+      await abandonStudioCheckout(
+        db(),
+        user.id,
+        plan.purchaseId,
+        err instanceof Error ? err.message : 'error',
+      );
       return { ok: false, message: STRIPE_DOWN };
     }
   } catch (err) {
@@ -218,15 +276,21 @@ export type StudioPaymentStatus =
  * Polled by the payment pop-up after Stripe says the form is done. Only our own records count,
  * and only the signed webhook marks a purchase paid.
  */
-export async function studioPaymentStatusAction(purchaseId: string): Promise<StudioResult<{ status: StudioPaymentStatus }>> {
+export async function studioPaymentStatusAction(
+  purchaseId: string,
+): Promise<StudioResult<{ status: StudioPaymentStatus }>> {
   try {
     const user = await signedInUser();
-    if (!user) return { ok: false, message: 'Your session has ended. Sign in again to see your signature.' };
+    if (!user)
+      return { ok: false, message: 'Your session has ended. Sign in again to see your signature.' };
     const status = await getStudioCheckoutStatus(db(), user.id, purchaseId);
     if (!status) return { ok: false, message: 'Purchase not found.' };
     if (status.status === 'paid') {
       const info = await getPurchasedDesign(db(), user.id, status.designId, await studioSettings());
-      return { ok: true, status: { state: 'paid', designId: status.designId, formats: info?.formats ?? [] } };
+      return {
+        ok: true,
+        status: { state: 'paid', designId: status.designId, formats: info?.formats ?? [] },
+      };
     }
     if (['failed', 'expired', 'refunded', 'disputed', 'duplicate'].includes(status.status))
       return {
@@ -260,8 +324,15 @@ export async function studioDownloadLinkAction(
     if (!info?.entitlement) return { ok: false, message: 'Buy this design to download it.' };
     if (format !== 'zip' && !info.formats.includes(format))
       return { ok: false, message: 'That format is not available for this design.' };
-    await recordStudioEvent(db(), 'download_clicked', { userId: user.id, designId, props: { format } }).catch(() => undefined);
-    return { ok: true, url: signDownloadLink(user.id, designId, format, bg, settings.downloadLinkSeconds) };
+    await recordStudioEvent(db(), 'download_clicked', {
+      userId: user.id,
+      designId,
+      props: { format },
+    }).catch(() => undefined);
+    return {
+      ok: true,
+      url: signDownloadLink(user.id, designId, format, bg, settings.downloadLinkSeconds),
+    };
   } catch (err) {
     return fail(err);
   }
@@ -274,6 +345,7 @@ async function libraryAction(fn: (userId: string) => Promise<unknown>): Promise<
     await fn(user.id);
     revalidatePath('/signature-studio/library');
     revalidatePath('/app/signature-studio/library');
+    revalidatePath('/app/signature-studio');
     return { ok: true };
   } catch (err) {
     return fail(err);
@@ -291,4 +363,7 @@ export async function duplicateDesignAction(id: string) {
 }
 export async function deleteDesignAction(id: string) {
   return libraryAction((u) => deleteDesign(db(), u, id));
+}
+export async function archiveDesignAction(id: string, archived: boolean) {
+  return libraryAction((u) => archiveDesign(db(), u, id, archived));
 }

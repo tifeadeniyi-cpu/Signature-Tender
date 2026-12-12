@@ -13,7 +13,7 @@ import {
 import { DownloadButtons } from '@/app/(marketing)/signature-studio/downloads';
 
 type PopupPayment = Extract<StudioPayment, { mode: 'popup' }>;
-export type StudioFormat = 'png' | 'svg' | 'jpeg';
+export type StudioFormat = 'png' | 'svg' | 'pdf' | 'jpeg';
 export interface PaidDesign {
   designId: string;
   formats: StudioFormat[];
@@ -75,7 +75,9 @@ export function StudioPaymentDialog({
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const mountRef = useRef<HTMLDivElement>(null);
-  const [phase, setPhase] = useState<'loading' | 'form' | 'confirming' | 'slow' | 'failed'>('loading');
+  const [phase, setPhase] = useState<'loading' | 'form' | 'confirming' | 'slow' | 'failed'>(
+    'loading',
+  );
   const [message, setMessage] = useState('');
   const confirming = phase === 'confirming' || phase === 'slow';
 
@@ -92,7 +94,8 @@ export function StudioPaymentDialog({
         setMessage(r.message);
         return setPhase('failed');
       }
-      if (r.status.state === 'paid') return onPaid({ designId: r.status.designId, formats: r.status.formats });
+      if (r.status.state === 'paid')
+        return onPaid({ designId: r.status.designId, formats: r.status.formats });
       if (r.status.state === 'failed') {
         setMessage(r.status.message);
         return setPhase('failed');
@@ -120,7 +123,9 @@ export function StudioPaymentDialog({
       } catch (err) {
         console.error('Payment form failed to load', err);
         if (cancelled) return;
-        setMessage('The payment form did not load. Check your connection and try again. You have not been charged.');
+        setMessage(
+          'The payment form did not load. Check your connection and try again. You have not been charged.',
+        );
         setPhase('failed');
       }
     })();
@@ -142,26 +147,42 @@ export function StudioPaymentDialog({
       className="m-auto max-h-[calc(100dvh-1rem)] w-[min(36rem,calc(100vw-1rem))] overflow-y-auto rounded-2xl border border-border p-0 shadow-2xl backdrop:bg-primary/50"
     >
       <div className="sticky top-0 z-10 flex items-center justify-between gap-4 border-b border-border bg-white px-5 py-3">
-        <h2 id="studio-pay-title" className="inline-flex items-center gap-2 font-display text-xl text-heading">
+        <h2
+          id="studio-pay-title"
+          className="inline-flex items-center gap-2 font-display text-xl text-heading"
+        >
           <Lock className="size-4 text-gold" aria-hidden /> Pay {price} &amp; Unlock
         </h2>
         {confirming ? null : (
-          <button type="button" onClick={() => ref.current?.close()} className="rounded p-1 hover:bg-cream" aria-label="Close payment">
+          <button
+            type="button"
+            onClick={() => ref.current?.close()}
+            className="rounded p-1 hover:bg-cream"
+            aria-label="Close payment"
+          >
             <X className="size-5" aria-hidden />
           </button>
         )}
       </div>
-      {preview && phase !== 'failed' ? <div className="border-b border-border bg-cream/50 px-5 py-3">{preview}</div> : null}
+      {preview && phase !== 'failed' ? (
+        <div className="border-b border-border bg-cream/50 px-5 py-3">{preview}</div>
+      ) : null}
       <div className="p-3 sm:p-4">
         {phase === 'loading' ? (
           <p role="status" className="flex items-center justify-center gap-3 py-16 text-slate-text">
-            <span className="size-6 animate-spin rounded-full border-4 border-primary border-t-transparent" aria-hidden />
+            <span
+              className="size-6 animate-spin rounded-full border-4 border-primary border-t-transparent"
+              aria-hidden
+            />
             Loading secure payment form…
           </p>
         ) : null}
         {confirming ? (
           <div className="py-14 text-center">
-            <span className="mx-auto block size-10 animate-spin rounded-full border-4 border-primary border-t-transparent" aria-hidden />
+            <span
+              className="mx-auto block size-10 animate-spin rounded-full border-4 border-primary border-t-transparent"
+              aria-hidden
+            />
             <p role="status" className="mt-5 font-display text-2xl text-heading">
               Confirming your payment…
             </p>
@@ -172,10 +193,18 @@ export function StudioPaymentDialog({
             </p>
             {phase === 'slow' ? (
               <div className="mt-4 flex justify-center gap-3">
-                <button type="button" className="text-sm font-semibold text-primary hover:underline" onClick={() => void confirm()}>
+                <button
+                  type="button"
+                  className="text-sm font-semibold text-primary hover:underline"
+                  onClick={() => void confirm()}
+                >
                   Check again
                 </button>
-                <button type="button" className="text-sm font-semibold text-primary hover:underline" onClick={() => ref.current?.close()}>
+                <button
+                  type="button"
+                  className="text-sm font-semibold text-primary hover:underline"
+                  onClick={() => ref.current?.close()}
+                >
                   Close
                 </button>
               </div>
@@ -185,7 +214,11 @@ export function StudioPaymentDialog({
         {phase === 'failed' ? (
           <div className="flex flex-col gap-3 p-2">
             <Alert tone="error">{message}</Alert>
-            <button type="button" className="self-start text-sm font-semibold text-primary hover:underline" onClick={() => ref.current?.close()}>
+            <button
+              type="button"
+              className="self-start text-sm font-semibold text-primary hover:underline"
+              onClick={() => ref.current?.close()}
+            >
               Back to your design
             </button>
           </div>
@@ -195,7 +228,8 @@ export function StudioPaymentDialog({
       </div>
       {phase === 'form' ? (
         <p className="px-5 pb-4 text-xs text-slate-text">
-          Payments are processed securely by Stripe. We never see or store your card details. One-time payment, no subscription.
+          Payments are processed securely by Stripe. We never see or store your card details.
+          One-time payment, no subscription.
         </p>
       ) : null}
     </dialog>
@@ -236,14 +270,22 @@ export function StudioReadyDialog({
               Your Custom Signature Is Ready
             </h2>
           </div>
-          <button type="button" onClick={() => ref.current?.close()} className="rounded p-1 hover:bg-cream" aria-label="Close">
+          <button
+            type="button"
+            onClick={() => ref.current?.close()}
+            className="rounded p-1 hover:bg-cream"
+            aria-label="Close"
+          >
             <X className="size-5" aria-hidden />
           </button>
         </div>
         {preview ? (
           <div
             className="mt-4 rounded-xl border border-border p-3"
-            style={{ background: 'repeating-conic-gradient(#eef0f3 0% 25%, #ffffff 0% 50%) 50% / 16px 16px' }}
+            style={{
+              background:
+                'repeating-conic-gradient(#eef0f3 0% 25%, #ffffff 0% 50%) 50% / 16px 16px',
+            }}
           >
             {preview}
           </div>
@@ -258,7 +300,10 @@ export function StudioReadyDialog({
           <ButtonLink href="/app/documents/new" variant="secondary">
             <FileSignature className="size-4" aria-hidden /> Use This Signature to Sign a Document
           </ButtonLink>
-          <Link href={libraryHref} className="text-center text-sm font-semibold text-primary hover:underline">
+          <Link
+            href={libraryHref}
+            className="text-center text-sm font-semibold text-primary hover:underline"
+          >
             Open My Signatures
           </Link>
         </div>

@@ -38,6 +38,7 @@ export async function saveStudioSettingsAction(
       png: form.get('fmt_png') === 'on',
       svg: form.get('fmt_svg') === 'on',
       jpeg: form.get('fmt_jpeg') === 'on',
+      pdf: form.get('fmt_pdf') === 'on',
     },
     exportWidth: num('exportWidth', current.exportWidth),
     initialsEnabled: form.get('initialsEnabled') === 'on',
@@ -63,5 +64,24 @@ export async function saveStudioSettingsAction(
 export async function retryAssetsAction(purchaseId: string) {
   const { user: staff } = await requireAdmin('settings.manage', 'signature_studio');
   await retryStudioAssets(db(), studioDeps(), staff.id, purchaseId, await studioSettings());
+  revalidatePath('/admin/signature-studio');
+}
+
+/** Fonts & Styles: switch one font on or off, or feature it. Saved designs keep rendering. */
+export async function toggleFontAction(fontId: string, field: 'enabled' | 'featured') {
+  const { user: staff } = await requireAdmin('settings.manage', 'signature_studio');
+  const current = await studioSettings();
+  const { FONT_BY_ID } = await import('@st/core/studio/server');
+  if (!(fontId in FONT_BY_ID)) return;
+  const next = { ...current };
+  if (field === 'enabled')
+    next.disabledFonts = current.disabledFonts.includes(fontId)
+      ? current.disabledFonts.filter((f) => f !== fontId)
+      : [...current.disabledFonts, fontId];
+  else
+    next.featuredFonts = current.featuredFonts.includes(fontId)
+      ? current.featuredFonts.filter((f) => f !== fontId)
+      : [...current.featuredFonts, fontId].slice(0, 30);
+  await saveStudioSettings(db(), staff.id, studioSettingsSchema.parse(next));
   revalidatePath('/admin/signature-studio');
 }

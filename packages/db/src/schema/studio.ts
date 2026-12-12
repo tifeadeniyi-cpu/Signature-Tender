@@ -50,6 +50,8 @@ export const signatureDesigns = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
     purchasedAt: timestamp('purchased_at', { withTimezone: true }),
+    /** Hidden from the main list and the signing picker; reversible. Not deletion. */
+    archivedAt: timestamp('archived_at', { withTimezone: true }),
   },
   (t) => [
     index('signature_designs_owner_idx').on(t.ownerUserId, t.updatedAt),
@@ -187,7 +189,7 @@ export const signatureAssets = pgTable(
   (t) => [
     uniqueIndex('signature_assets_variant_uq').on(t.purchaseId, t.format, t.background),
     index('signature_assets_status_idx').on(t.status),
-    check('signature_assets_format', sql`${t.format} in ('png', 'svg', 'jpeg')`),
+    check('signature_assets_format', sql`${t.format} in ('png', 'svg', 'pdf', 'jpeg')`),
     check('signature_assets_status', sql`${t.status} in ('ready', 'failed')`),
   ],
 );
@@ -232,3 +234,24 @@ export const signatureStudioRateLimits = pgTable('signature_studio_rate_limits',
   windowStart: timestamp('window_start', { withTimezone: true }).notNull(),
   count: integer('count').notNull().default(0),
 });
+
+/**
+ * Saved Styles: favourite fonts, colours, underlines, flourishes and custom presets. Owner-only.
+ * Settings only; never artwork and never a purchase.
+ */
+export const signatureSavedStyles = pgTable(
+  'signature_saved_styles',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ownerUserId: text('owner_user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    kind: text('kind').$type<'font' | 'color' | 'underline' | 'flourish' | 'preset'>().notNull(),
+    config: jsonb('config').$type<Record<string, unknown>>().notNull(),
+    isDefault: boolean('is_default').notNull().default(false),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('signature_saved_styles_owner_idx').on(t.ownerUserId, t.updatedAt)],
+);

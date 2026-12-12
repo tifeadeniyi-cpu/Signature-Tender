@@ -235,11 +235,17 @@ const round = (n: number, d = 2) => {
  */
 export function normalizeDesign(raw: unknown): Design {
   const d = designSchema.parse(raw);
-  const total = d.strokes.reduce((n, s) => n + s.points.length, 0) +
+  const total =
+    d.strokes.reduce((n, s) => n + s.points.length, 0) +
     d.elements.reduce((n, e) => n + (e.points?.length ?? 0), 0);
   if (total > MAX_TOTAL_POINTS)
     throw new z.ZodError([
-      { code: 'custom', path: ['strokes'], message: 'This drawing has too many points.', input: total },
+      {
+        code: 'custom',
+        path: ['strokes'],
+        message: 'This drawing has too many points.',
+        input: total,
+      },
     ]);
   const rp = (p: Point): Point => [round(p[0], 1), round(p[1], 1), round(p[2], 2)];
   return {
@@ -260,7 +266,10 @@ export function normalizeDesign(raw: unknown): Design {
           x: round(d.text.x, 1),
           y: round(d.text.y, 1),
           params: Object.fromEntries(
-            Object.entries(d.text.params).map(([k, v]) => [k, typeof v === 'number' ? round(v) : v]),
+            Object.entries(d.text.params).map(([k, v]) => [
+              k,
+              typeof v === 'number' ? round(v) : v,
+            ]),
           ) as DesignText['params'],
         }
       : null,
@@ -303,7 +312,9 @@ export function normalizeDesign(raw: unknown): Design {
             })),
           }
         : {}),
-      ...(e.connect ? { connect: { ...e.connect, x: round(e.connect.x, 1), y: round(e.connect.y, 1) } } : {}),
+      ...(e.connect
+        ? { connect: { ...e.connect, x: round(e.connect.x, 1), y: round(e.connect.y, 1) } }
+        : {}),
     })),
   };
 }
@@ -328,8 +339,9 @@ export function canonicalJson(value: unknown): string {
 }
 
 /** Formats a design can be exported as. SVG is offered only when every layer is true vector. */
-export function availableFormats(d: Design): ('png' | 'svg' | 'jpeg')[] {
-  return d.upload ? ['png', 'jpeg'] : ['png', 'svg', 'jpeg'];
+export function availableFormats(d: Design): ('png' | 'svg' | 'pdf' | 'jpeg')[] {
+  // PDF keeps the vector paths; an uploaded image is embedded as a transparent PNG.
+  return d.upload ? ['png', 'pdf', 'jpeg'] : ['png', 'svg', 'pdf', 'jpeg'];
 }
 
 /** Short description of the style for cards and receipts. */

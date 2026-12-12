@@ -1,5 +1,5 @@
 import 'server-only';
-import { listLibrary } from '@st/core/studio/server';
+import { availableFormats, listLibrary } from '@st/core/studio/server';
 import type { LibraryItem } from '@/components/studio/library';
 import { db } from './db';
 import { designSvg } from './studio';
@@ -18,6 +18,10 @@ export async function libraryItems(userId: string): Promise<LibraryItem[]> {
       purchasedAt: d.purchasedAt?.toISOString() ?? null,
       updatedAt: d.updatedAt.toISOString(),
       purchaseId: d.purchaseId,
+      method: d.method,
+      createdAt: d.createdAt.toISOString(),
+      archivedAt: d.archivedAt?.toISOString() ?? null,
+      formats: d.status === 'purchased' && d.access === 'active' ? availableFormats(d.design) : [],
       svg: await designSvg(d.design, { width: 420 }).catch(() => ''),
     })),
   );
