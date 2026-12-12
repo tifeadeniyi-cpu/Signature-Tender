@@ -1,3 +1,4 @@
+import { getTaxSettings } from '../billing-tax';
 import { and, asc, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import {
@@ -359,8 +360,11 @@ export interface CreditDashboard {
     headline: string;
     examples: { credits: number; amountMinor: number }[];
     options: { credits: number; amountMinor: number }[];
+    taxAtCheckout: boolean;
   };
   usdRate: CreditRate;
+  /** Credits owed after a disputed payment; credit services are paused while above zero. */
+  owed: number;
   localUnavailable: boolean;
   billingCountry: string | null;
   balance: {
@@ -656,8 +660,11 @@ export async function getCreditDashboard(
       headline: rateHeadline(data.rate),
       examples,
       options: packageOptions(data.rate),
+      taxAtCheckout: (await getTaxSettings(db)).enabled,
     },
     usdRate: data.usd,
+    /** Credits owed after a disputed payment; credit services are paused while above zero. */
+    owed: data.b.owed,
     localUnavailable: data.localUnavailable,
     billingCountry: data.acct?.billingCountry ?? null,
     balance: {

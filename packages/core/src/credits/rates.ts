@@ -89,7 +89,8 @@ export function quantityProblem(rate: CreditRate, credits: number): string | nul
     `${formatMoney(priceForCredits(rate, c), rate.currency)} ${rate.currency}`;
   if (!Number.isInteger(credits) || credits <= 0) return 'Enter an amount.';
   if (credits < rate.minCredits) return `Minimum credit purchase is ${money(rate.minCredits)}.`;
-  if (credits > rate.maxCredits) return `The maximum credit purchase is ${money(rate.maxCredits)}.`;
+  if (credits > rate.maxCredits)
+    return `The maximum credit purchase is ${money(rate.maxCredits)}. Contact support for a larger purchase.`;
   if (!rate.packages.includes(credits) && !rate.allowCustom)
     return 'Choose one of the listed amounts.';
   if (rate.reviewAboveCredits && credits > rate.reviewAboveCredits)
@@ -173,9 +174,9 @@ export const DEFAULT_CREDIT_SETTINGS: CreditSettings = {
       status: 'proposed',
     },
   ],
-  // Approved 2026-12-12: monthly Document Credits per plan = monthly USD price in cents, rounded up
-  // (Starter $9.99 -> 1,000, Business $24.99 -> 2,500, Team $49.99 -> 5,000). Editable in Founder Admin.
-  planAllowances: { starter: 1000, business: 2500, team: 5000 },
+  // Approved 2026-12-12 at 1 credit = $1.00: monthly price / $1, rounded up (Starter $9.99 -> 10,
+  // Business $24.99 -> 25, Team $49.99 -> 50). Editable in Founder Admin.
+  planAllowances: { starter: 10, business: 25, team: 50 },
   redemptionOrder: ['subscription', 'promotional', 'purchased'],
   purchasedCreditsExpire: false,
 };

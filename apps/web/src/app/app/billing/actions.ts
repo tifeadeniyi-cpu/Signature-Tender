@@ -6,6 +6,10 @@ import {
   abandonCheckout,
   attachCheckoutSession,
   beginCheckout,
+  beginCreditRefund,
+  checkoutTaxParams,
+  getTaxSettings,
+  cancelCreditRefund,
   getStripeLinks,
   linkStripeCustomer,
   beginCardSetup,
@@ -63,8 +67,13 @@ async function checkout(input: CheckoutInput, returnPath: string): Promise<Billi
         plan.documentId && !returnPath.startsWith('/app/sign/')
           ? `/app/documents/${plan.documentId}`
           : returnPath;
+      const tax = checkoutTaxParams(await getTaxSettings(db()), {
+        currency: plan.lineItem.currency,
+        hasCustomer: Boolean(customer),
+      });
       const session = await stripe().checkout.sessions.create(
         {
+          ...tax.session,
           mode: plan.mode,
           ...(customer ? { customer } : { customer_email: plan.customerEmail || undefined }),
           client_reference_id: plan.paymentId,
@@ -74,7 +83,12 @@ async function checkout(input: CheckoutInput, returnPath: string): Promise<Billi
               price_data: {
                 currency: plan.lineItem.currency.toLowerCase(),
                 unit_amount: plan.lineItem.amountCents,
-                product_data: { name: plan.lineItem.name, description: plan.lineItem.description },
+                ...tax.price,
+                product_data: {
+                  name: plan.lineItem.name,
+                  description: plan.lineItem.description,
+                  ...tax.product,
+                },
                 ...(plan.mode === 'subscription'
                   ? { recurring: { interval: 'month' as const } }
                   : {}),
@@ -412,4 +426,47 @@ export async function payOnceToolAction(
   const raw = String(form.get('returnPath') ?? '');
   const returnPath = raw.startsWith('/app/tools/') && !raw.startsWith('//') ? raw : '/app/tools';
   return checkout({ kind: 'tool_operation', toolSessionId, returnPath }, returnPath);
+}
+
+/**
+ * Refunds a recent credit purchase's unused credits. The credits leave the balance first; Stripe
+ * then refunds exactly their price. If Stripe refuses, the credits come back.
+ */
+export async function requestCreditRefundAction(
+  paymentId: string,
+  _prev: BillingActionState,
+): Promise<BillingActionState> {
+  if (!(await paymentsAvailable())) return { ok: false, message: UNAVAILABLE };
+  const { user, membership } = await requireWorkspace();
+  const workspaceId = membership.workspace.id;
+  let r;
+  try {
+    r = await beginCreditRefund(db(), { userId: user.id }, workspaceId, paymentId);
+  } catch (err) {
+    if (err instanceof AppError) return { ok: false, message: err.message };
+    throw err;
+  }
+  try {
+    await stripe().refunds.create(
+      {
+        payment_intent: r.paymentIntentId,
+        amount: r.amountMinor,
+        reason: 'requested_by_customer',
+        metadata: { st_payment_id: r.paymentId, st_workspace_id: workspaceId },
+      },
+      { idempotencyKey: `credit-refund:${r.key}` },
+    );
+  } catch (err) {
+    console.error('Stripe refund failed', err);
+    await cancelCreditRefund(db(), { ...r, workspaceId });
+    return {
+      ok: false,
+      message: 'Stripe could not process the refund. Your credits were not changed.',
+    };
+  }
+  revalidatePath('/app/billing');
+  return {
+    ok: true,
+    message: `Refund of ${r.credits.toLocaleString('en-US')} credits requested. The money usually reaches your card in 5 to 10 business days.`,
+  };
 }

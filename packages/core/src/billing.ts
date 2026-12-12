@@ -19,6 +19,10 @@ import {
   grantSubscriptionAllowance,
   rateForAccount,
   reversePurchasedCredits,
+  reinstateDisputedCredits,
+  refundableCreditPurchases,
+  insertLedger,
+  CREDIT_REFUND_WINDOW_DAYS,
 } from './credits/service';
 import { creditsForAmount, priceForCredits, quantityProblem } from './credits/rates';
 import { findTool } from './document-tools/catalog';
@@ -1694,6 +1698,7 @@ export async function applyReversal(
         docTarget,
         `docreversal:${p.id}:${f.kind}:${f.kind === 'refund' ? refunded : (f.disputeId ?? '')}`,
         f.kind === 'refund' ? 'Refunded credit purchase' : 'Disputed credit purchase',
+        f.kind === 'dispute' ? { id: f.disputeId ?? 'dispute' } : undefined,
       );
       return { reversed: r.reversed, found: true, referralNotices };
     }
@@ -1717,6 +1722,125 @@ export async function applyReversal(
       note: f.kind === 'refund' ? 'Refunded purchase' : 'Disputed payment',
     });
     return { reversed: n, found: true, referralNotices };
+  });
+}
+
+/**
+ * A dispute was closed. Won: the payment counts again and every Document Credit the dispute took
+ * back is restored. Lost: nothing changes (the reversal already stands).
+ */
+export async function applyDisputeClosed(
+  db: Database,
+  f: { paymentIntentId: string; disputeId: string; status: string },
+) {
+  if (f.status !== 'won') return { restored: 0, found: true };
+  return withBillingSystem(db, async (tx) => {
+    const [p] = await tx
+      .select()
+      .from(schema.payments)
+      .where(eq(schema.payments.stripePaymentIntentId, f.paymentIntentId))
+      .for('update');
+    if (!p) return { restored: 0, found: false };
+    if (p.status === 'disputed')
+      await tx
+        .update(schema.payments)
+        .set({ status: 'paid', updatedAt: new Date() })
+        .where(eq(schema.payments.id, p.id));
+    if (p.kind !== 'document_credits') return { restored: 0, found: true };
+    return { restored: await reinstateDisputedCredits(tx, p, f.disputeId), found: true };
+  });
+}
+
+/** The account's credit purchases that can still be refunded (billing managers only). */
+export async function listRefundableCreditPurchases(
+  db: Database,
+  actor: ActorContext,
+  workspaceId: string,
+) {
+  const ok = await withActor(db, actor, (tx) => permitted(tx, workspaceId, 'billing.manage'));
+  if (!ok) throw new AppError('forbidden', 'Only billing managers can request refunds.');
+  return withBillingSystem(db, (tx) => refundableCreditPurchases(tx, workspaceId));
+}
+
+/**
+ * Starts a self-service refund of a purchase's unused credits. The credits are taken off the
+ * balance first, so they cannot be spent while Stripe processes the refund; the caller then asks
+ * Stripe for exactly `amountMinor`. If Stripe refuses, `cancelCreditRefund` gives them back.
+ */
+export async function beginCreditRefund(
+  db: Database,
+  actor: ActorContext,
+  workspaceId: string,
+  paymentId: string,
+) {
+  const ok = await withActor(db, actor, (tx) => permitted(tx, workspaceId, 'billing.manage'));
+  if (!ok) throw new AppError('forbidden', 'Only billing managers can request refunds.');
+  return withBillingSystem(db, async (tx) => {
+    const [p] = await tx
+      .select()
+      .from(schema.payments)
+      .where(and(eq(schema.payments.id, paymentId), eq(schema.payments.workspaceId, workspaceId)))
+      .for('update');
+    if (!p || p.kind !== 'document_credits')
+      throw new AppError('not_found', 'That purchase was not found.');
+    const r = (await refundableCreditPurchases(tx, workspaceId)).find((x) => x.paymentId === p.id);
+    if (!r)
+      throw new AppError(
+        'conflict',
+        `Refunds are available for ${CREDIT_REFUND_WINDOW_DAYS} days after a credit purchase.`,
+      );
+    if (r.refundableCredits <= 0 || r.refundableMinor <= 0)
+      throw new AppError(
+        'conflict',
+        'All credits from this purchase have been used, so there is nothing to refund.',
+      );
+    const refundedAfter = p.amountRefundedCents + r.refundableMinor;
+    const key = `docreversal:${p.id}:refund:${refundedAfter}`;
+    const [{ done } = { done: 0 }] = (await tx.execute(sql`
+      select coalesce(-sum(delta), 0)::int as done from document_credit_ledger
+      where payment_id = ${p.id}::uuid
+        and entry_type in ('refund_adjustment', 'dispute_adjustment', 'refund_cancelled')`)) as unknown as {
+      done: number;
+    }[];
+    const out = await reversePurchasedCredits(
+      tx,
+      p,
+      done + r.refundableCredits,
+      key,
+      'Refund requested: unused credits',
+    );
+    return {
+      paymentId: p.id,
+      paymentIntentId: p.stripePaymentIntentId!,
+      credits: out.reversed,
+      amountMinor: r.refundableMinor,
+      currency: p.currency,
+      key,
+    };
+  });
+}
+
+/** Stripe refused a refund started by `beginCreditRefund`: the credits go back. Idempotent. */
+export async function cancelCreditRefund(
+  db: Database,
+  r: { paymentId: string; key: string; workspaceId: string; credits: number },
+) {
+  return withBillingSystem(db, async (tx) => {
+    const [row] = (await tx.execute(sql`
+      select coalesce(-sum(delta), 0)::int as n from document_credit_ledger
+      where idempotency_key = ${r.key}`)) as unknown as { n: number }[];
+    const n = Math.min(r.credits, row?.n ?? 0);
+    if (n <= 0) return 0;
+    await insertLedger(tx, {
+      workspaceId: r.workspaceId,
+      pool: 'purchased',
+      delta: n,
+      entryType: 'refund_cancelled',
+      key: `${r.key}:cancelled`,
+      paymentId: r.paymentId,
+      note: 'Refund could not be completed: credits returned',
+    });
+    return n;
   });
 }
 

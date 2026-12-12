@@ -11,7 +11,9 @@ import {
   servicePriceListSchema,
   signingRewardImpact,
   DOC_CREDIT_MARKETS,
+  getTaxSettings,
 } from '@st/core';
+import { stripeTaxStatus } from '@/lib/stripe-tax';
 import { withBillingSystem } from '@st/db';
 import { Card, CardHeader } from '@/components/ui/card';
 import { Alert, Badge } from '@/components/ui/feedback';
@@ -28,6 +30,7 @@ import {
   publishServiceDraftAction,
   saveRateDraftAction,
   saveServiceDraftAction,
+  saveTaxAction,
   startServiceDraftAction,
 } from './actions';
 
@@ -418,7 +421,12 @@ export default async function PricingMarketsPage({
         </Card>
       ) : null}
 
-      {tab === 'markets' ? <Markets active={active} minCharge={pricing.minChargeMinor} /> : null}
+      {tab === 'markets' ? (
+        <>
+          <Markets active={active} minCharge={pricing.minChargeMinor} />
+          <TaxCard />
+        </>
+      ) : null}
       {tab === 'rewards' ? <Rewards actor={actor} /> : null}
       {tab === 'history' ? <History rates={rates} versions={versions} /> : null}
     </div>
@@ -487,10 +495,6 @@ function Markets({
           })}
         </tbody>
       </table>
-      <p className="mt-3 text-xs text-slate-text">
-        Tax is not collected at checkout yet (Stripe Tax is not switched on). Turning it on needs
-        your tax registrations for each country.
-      </p>
     </Card>
   );
 }
@@ -694,5 +698,87 @@ function History({
         </table>
       </Card>
     </>
+  );
+}
+
+async function TaxCard() {
+  const [t, st] = await Promise.all([getTaxSettings(db()), stripeTaxStatus()]);
+  const steps = [
+    'In the Stripe Dashboard (test mode for staging), open Settings → Tax and add the head office address (Myllenn LLC).',
+    'Set the default tax behavior and product tax code; this page sends both with every checkout.',
+    'Add a registration for each place you are registered to collect tax (Texas first; others when you register there).',
+    'Come back here and switch on tax at checkout.',
+  ];
+  return (
+    <Card>
+      <CardHeader
+        title="Tax at checkout (Stripe Tax)"
+        action={t.enabled ? <Badge tone="success">On</Badge> : <Badge tone="warning">Off</Badge>}
+      />
+      <dl className="grid gap-2 text-sm sm:grid-cols-3">
+        <div>
+          <dt className="text-slate-text">Stripe Tax</dt>
+          <dd className="font-semibold" data-testid="stripe-tax-status">
+            {st.status === 'active'
+              ? 'Active'
+              : st.status === 'pending'
+                ? `Not finished${st.missing.length ? ` (needs ${st.missing.join(', ')})` : ''}`
+                : st.status === 'not_connected'
+                  ? 'Stripe not connected'
+                  : 'Could not check'}
+            {st.mode ? ` · ${st.mode} mode` : ''}
+          </dd>
+        </div>
+        <div>
+          <dt className="text-slate-text">Origin</dt>
+          <dd>{st.originCountry ?? '—'}</dd>
+        </div>
+        <div>
+          <dt className="text-slate-text">Registrations</dt>
+          <dd>
+            {st.registrations.length
+              ? st.registrations
+                  .map((r) => [r.country, r.state].filter(Boolean).join('-'))
+                  .join(', ')
+              : 'None yet: no tax is collected anywhere'}
+          </dd>
+        </div>
+      </dl>
+      {st.status !== 'active' ? (
+        <ol className="mt-3 list-decimal pl-5 text-sm">
+          {steps.map((x) => (
+            <li key={x}>{x}</li>
+          ))}
+        </ol>
+      ) : null}
+      <ActionForm action={saveTaxAction} submit="Save tax settings" className="mt-4">
+        <div className="grid gap-3 text-sm sm:grid-cols-2">
+          <label className="flex items-center gap-2">
+            <input type="checkbox" name="enabled" defaultChecked={t.enabled} /> Calculate tax at
+            checkout
+          </label>
+          <label className="flex items-center gap-2">
+            <input type="checkbox" name="collectTaxIds" defaultChecked={t.collectTaxIds} /> Ask
+            businesses for their tax ID
+          </label>
+          <label className="flex flex-col gap-1">
+            Product tax code
+            <input name="productTaxCode" defaultValue={t.productTaxCode} className={input} />
+          </label>
+          <label className="flex flex-col gap-1">
+            Prices that include tax (currencies)
+            <input
+              name="inclusiveCurrencies"
+              defaultValue={t.inclusiveCurrencies.join(', ')}
+              className={input}
+            />
+          </label>
+        </div>
+        <p className="mt-2 text-xs text-slate-text">
+          USD and CAD prices are before tax (tax is added at checkout). GBP and AUD prices include
+          VAT/GST. Tax is collected only where you have a registration in Stripe.
+        </p>
+      </ActionForm>
+    </Card>
   );
 }

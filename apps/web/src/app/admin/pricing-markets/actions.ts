@@ -11,7 +11,9 @@ import {
   publishCreditRate,
   publishServicePrices,
   updateServicePriceDraft,
+  saveTaxSettings,
 } from '@st/core';
+import { stripeTaxStatus } from '@/lib/stripe-tax';
 import { db } from '@/lib/db';
 import { requireAdmin } from '@/lib/session';
 
@@ -196,6 +198,37 @@ export async function approveRewardsAction(approve: boolean, _p: State): Promise
         : 'Approval withdrawn. No new rewards are issued.',
     );
   } catch (err) {
+    return failed(err);
+  }
+}
+
+/** Switches Stripe Tax at checkout on or off; on only when Stripe says tax settings are active. */
+export async function saveTaxAction(_p: State, form: FormData): Promise<State> {
+  const actor = await admin();
+  try {
+    const enabled = form.get('enabled') === 'on';
+    if (enabled) {
+      const status = await stripeTaxStatus();
+      if (status.status !== 'active')
+        return {
+          ok: false,
+          message:
+            'Stripe Tax is not active on this Stripe account yet. Finish the steps listed above first.',
+        };
+    }
+    await saveTaxSettings(db(), actor, {
+      enabled,
+      productTaxCode: String(form.get('productTaxCode') ?? 'txcd_10000000').trim(),
+      inclusiveCurrencies: String(form.get('inclusiveCurrencies') ?? '')
+        .split(/[\s,]+/)
+        .map((c) => c.trim().toUpperCase())
+        .filter((c) => /^[A-Z]{3}$/.test(c)),
+      collectTaxIds: form.get('collectTaxIds') === 'on',
+    });
+    return done(enabled ? 'Tax is now calculated at checkout.' : 'Tax at checkout is off.');
+  } catch (err) {
+    if (err instanceof Error && err.name === 'ZodError')
+      return { ok: false, message: 'The tax code must look like txcd_10000000.' };
     return failed(err);
   }
 }

@@ -6,6 +6,7 @@ import {
   applyCheckoutCompleted,
   applyInvoice,
   applyReversal,
+  applyDisputeClosed,
   qualifyReferralPayment,
   type ReferralNotice,
   applySubscription,
@@ -209,6 +210,16 @@ async function handle(event: Stripe.Event) {
         await referralStep(async () => r.referralNotices);
         if (!r.found) await applyStudioReversal(db(), { paymentIntentId: pi, kind: 'dispute' });
       }
+      return;
+    }
+    case 'charge.dispute.closed': {
+      const pi = id(event.data.object.payment_intent);
+      if (pi)
+        await applyDisputeClosed(db(), {
+          paymentIntentId: pi,
+          disputeId: event.data.object.id,
+          status: event.data.object.status,
+        });
       return;
     }
     default:

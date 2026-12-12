@@ -9,6 +9,7 @@ import {
   getMemberUsageDetail,
   isFeatureEnabled,
   listCreditTransactions,
+  listRefundableCreditPurchases,
   listInvoices,
   listMemberUsage,
   type CreditDashboard,
@@ -42,7 +43,12 @@ import {
 import { BuyCreditsButton } from '@/components/billing-v2/buy-credits';
 import { BillingSettingsForm } from '@/components/billing-v2/settings-form';
 import { ActionButton } from './billing-buttons';
-import { changePlanAction, openPortalAction, subscribeAction } from './actions';
+import {
+  changePlanAction,
+  openPortalAction,
+  requestCreditRefundAction,
+  subscribeAction,
+} from './actions';
 
 type SP = {
   tab?: string;
@@ -127,6 +133,13 @@ export async function BillingV2Page({ sp }: { sp: SP }) {
           ) : null
         }
       />
+      {d.owed > 0 ? (
+        <Alert tone="warning" className="mb-4">
+          A payment for credits was disputed after {d.owed.toLocaleString('en-US')} of its credits
+          were used. Credit services are paused until those credits are paid back; your next credit
+          purchase settles this first.
+        </Alert>
+      ) : null}
       {sp.checkout === 'cancelled' ? (
         <Alert tone="info" className="mb-4">
           Checkout was cancelled. Nothing was charged.
@@ -208,8 +221,42 @@ export async function BillingV2Page({ sp }: { sp: SP }) {
       .filter((k) => sp[k as keyof SP])
       .map((k) => `&${k}=${encodeURIComponent(sp[k as keyof SP]!)}`)
       .join('');
+    const refundable = d.access.manage
+      ? (await listRefundableCreditPurchases(db(), actor, ws).catch(() => [])).filter(
+          (x) => x.refundableCredits > 0,
+        )
+      : [];
     return (
       <section className="rounded-2xl border border-border bg-white p-5 shadow-card">
+        {refundable.length ? (
+          <div className="mb-5 rounded-xl border border-border bg-ivory p-4" data-testid="refunds">
+            <h2 className="font-semibold text-heading">Refund unused credits</h2>
+            <p className="mt-1 text-xs text-slate-text">
+              Unused purchased credits can be refunded within 14 days of purchase, at the price you
+              paid. Used, plan and promotional credits are not refundable.
+            </p>
+            <ul className="mt-3 flex flex-col gap-3">
+              {refundable.map((x) => (
+                <li
+                  key={x.paymentId}
+                  className="flex flex-wrap items-center justify-between gap-3 text-sm"
+                >
+                  <span>
+                    {day(x.paidAt)} purchase of {x.credits.toLocaleString('en-US')} credits:{' '}
+                    <strong>{x.refundableCredits.toLocaleString('en-US')} unused</strong> ·{' '}
+                    {formatMoney(x.refundableMinor, x.currency)} refundable until{' '}
+                    {day(x.refundUntil)}
+                  </span>
+                  <ActionButton
+                    action={requestCreditRefundAction.bind(null, x.paymentId)}
+                    label={`Refund ${formatMoney(x.refundableMinor, x.currency)}`}
+                    variant="secondary"
+                  />
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
         <TxnFilterForm
           tab={tab}
           values={sp}

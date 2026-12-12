@@ -111,3 +111,28 @@ balances and ledger rows are untouched; nothing was converted.
   `/admin/sales-ledger` (payments, refunds, grants and usage with pricing version; cash kept apart
   from usage and promotional credits).
 - **Tax** is not collected at checkout (Stripe Tax is off); the summary says "Not charged".
+
+## Founder decisions at $1 per credit (2026-12-12, migration `0054_pricing_decisions`)
+
+- **Plan credits:** Starter 10, Business 25, Team 50 a month (monthly price at $1, rounded up), approved.
+- **Signing rewards:** 1 credit to the requester and 1 to each signer who signs in, for at most 2
+  signers per request (so a request never returns more than its 2-credit price); a signer earns at
+  most 5 rewards and a requester at most 20 credits per 30 days. Approved.
+- **Purchase limits:** $5 minimum, $1,000 maximum per purchase; larger amounts through support. The
+  separate review threshold is removed. A new rate version that keeps the credit price keeps the
+  plan-credit and reward approvals.
+- **Refund policy:**
+  - Within 14 days of a credit purchase, a billing manager refunds its unused credits from
+    Billing & Credits → Transactions. Credits leave the balance first, then Stripe refunds exactly
+    their price; if Stripe refuses, the credits come back. Unused credits count against the newest
+    purchases first. Used, plan and promotional credits are never refunded.
+  - Chargeback: unused credits from that payment are removed and credits already used become a
+    balance owed (`dispute_adjustment`). While anything is owed, every credit service is paused and
+    Billing shows why; the next purchase pays it back first. A dispute closed as won restores
+    everything (`dispute_reinstated`, webhook `charge.dispute.closed`).
+- **Stripe Tax:** Founder Admin → Pricing & Markets → Market & Currency Pricing shows Stripe Tax
+  status, origin and registrations (read-only from Stripe) and a switch that can be turned on only
+  once Stripe reports tax settings active. When on, checkout uses automatic tax, a required billing
+  address, tax IDs for businesses, product tax code `txcd_10000000`, exclusive prices for USD/CAD and
+  inclusive for GBP/AUD. Off by default.
+- **Stripe webhook events** to add on the staging endpoint: `charge.dispute.closed`.

@@ -69,3 +69,4 @@ export * from './credits/send-pay';
 export { seedBillingDemo } from './credits/demo-seed';
 export * from './self-sign/service';
 export * from './providers';
+export * from './billing-tax';

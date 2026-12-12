@@ -58,10 +58,17 @@ test('founder: Global Pricing & Markets drafts, previews and the Sales & Usage L
       timeout: 30_000,
     });
 
-    // Rewards and plan credits wait for approval at the new rate.
+    // Plan credits and signing rewards approved at 1 credit = $1 (founder decision 2026-12-12).
     await page.goto('/admin/pricing-markets?tab=rewards');
-    await expect(page.getByText('Issuance paused')).toBeVisible({ timeout: 30_000 });
-    await expect(page.getByText('Paused until approved')).toBeVisible();
+    await expect(page.getByText('Approved at this rate').first()).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText('Approved at this rate')).toHaveCount(2);
+
+    // Tax at checkout stays off until Stripe Tax is active on the account.
+    await page.goto('/admin/pricing-markets?tab=markets');
+    await expect(page.getByRole('heading', { name: 'Tax at checkout (Stripe Tax)' })).toBeVisible({
+      timeout: 30_000,
+    });
+    await expect(page.getByTestId('stripe-tax-status')).not.toHaveText('Active');
 
     await page.goto('/admin/sales-ledger');
     await expect(page.getByRole('heading', { name: 'Sales & Usage Ledger' })).toBeVisible({

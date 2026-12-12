@@ -28,7 +28,7 @@ import { getSigningRewardPolicy } from '../signing-rewards';
  * payments keep the rate they were charged at. Every change is audited by the database.
  */
 
-async function requirePlatformAdmin(db: Database, actor: ActorContext) {
+export async function requirePlatformAdmin(db: Database, actor: ActorContext) {
   const ok = await withActor(db, actor, async (tx) => {
     const [r] = (await tx.execute(sql`select st_is_platform_admin() as ok`)) as unknown as {
       ok: boolean;

@@ -187,7 +187,7 @@ describe('sign-in signing rewards', () => {
         ],
         'me@x.test',
       ),
-    ).toEqual({ eligible: 2, requester: 20, perRecipient: 10 });
+    ).toEqual({ eligible: 2, requester: 2, perRecipient: 1 });
   });
 
   it('issues nothing at a credit rate whose reward economics are not approved', async () => {
@@ -230,20 +230,20 @@ describe('sign-in signing rewards', () => {
     const res = await sign(tokens[email(bob)]!, bob);
     expect(res.readyToFinalize).toBe(true);
     await finalizeRequest(db, storage, { token: tokens[email(bob)]! }, requestId);
-    // Requester: 10 per eligible signer (2). Alice: 10 into her workspace. Bob has no workspace yet.
-    expect(await promotional(ws)).toBe(20);
-    expect(await promotional(aliceWs)).toBe(10);
+    // Requester: 1 per eligible signer (2). Alice: 1 into her workspace. Bob has no workspace yet.
+    expect(await promotional(ws)).toBe(2);
+    expect(await promotional(aliceWs)).toBe(1);
     // A repeated completion event pays nothing more.
     expect(await fulfillSigningRewards(db, requestId)).toMatchObject({ issued: 0 });
-    expect(await promotional(ws)).toBe(20);
+    expect(await promotional(ws)).toBe(2);
     // Bob's reward waits for his workspace, then is paid once.
     const bobWs = (await createWorkspace(db, { userId: bob }, { name: 'Bob' })).id;
     expect((await retryPendingSigningRewards(db, bob)).issued).toBe(1);
     expect((await retryPendingSigningRewards(db, bob)).issued).toBe(0);
-    expect(await promotional(bobWs)).toBe(10);
+    expect(await promotional(bobWs)).toBe(1);
     // Balances are visible to the workspace, by pool.
     expect(await documentCreditBalances(db, { userId: sender }, ws)).toMatchObject({
-      promotional: 20,
+      promotional: 2,
       purchased: 0,
     });
     expect(await documentCreditBalances(db, { userId: alice }, ws)).toMatchObject({ total: 0 });
@@ -282,7 +282,7 @@ describe('sign-in signing rewards', () => {
       .where(sql`request_id = ${requestId}::uuid and beneficiary_role = 'recipient'`);
     const before = await promotional(aliceWs);
     await reverseSigningReward(db, ev!.id, 'Confirmed duplicate account');
-    expect(await promotional(aliceWs)).toBe(before - 10);
+    expect(await promotional(aliceWs)).toBe(before - 1);
     await expect(reverseSigningReward(db, ev!.id, 'again')).rejects.toMatchObject({
       code: 'conflict',
     });

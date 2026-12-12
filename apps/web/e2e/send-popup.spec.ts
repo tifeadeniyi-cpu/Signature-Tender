@@ -58,9 +58,10 @@ test.describe('Send for Signature pop-up (staging flag)', () => {
     await page.getByRole('button', { name: 'Add recipient' }).click();
     await page.getByLabel('Full name').nth(1).fill('Ben Partner');
     await page.getByLabel('Email', { exact: true }).nth(1).fill('ben@example.test');
-    // Signing rewards wait for founder approval at the current credit rate: no reward is promised.
+    // Signing rewards at 1 credit = $1: 1 credit per signer for the requester, at most 2 signers.
+    await expect(page.getByTestId('sign-in-reward')).toContainText('2 Document Credits');
     await page.getByRole('switch', { name: 'Require recipients to sign in' }).check();
-    await expect(page.getByTestId('sign-in-reward')).toHaveCount(0);
+    await expect(page.getByTestId('sign-in-reward')).toContainText('You could earn');
     await page.getByLabel('Email subject').fill('Lease for your signature');
     await page.getByRole('button', { name: 'Save message' }).click();
     await expect(page.getByText('Saved.')).toBeVisible();
@@ -82,7 +83,7 @@ test.describe('Send for Signature pop-up (staging flag)', () => {
     // Step 4: summary and reward.
     await expect(page).toHaveURL(/prepare\/review/, { timeout: 60_000 });
     await expect(page.getByText('Signed copy emailed to you only')).toBeVisible();
-    await expect(page.getByTestId('review-reward')).toHaveCount(0);
+    await expect(page.getByTestId('review-reward')).toContainText('2 Document Credits');
 
     // Back to Step 1: removing Ben asks what happens to his field.
     await popup.getByRole('link', { name: /Prepare Document/ }).click();

@@ -41,6 +41,7 @@ import {
   signingRewardImpact,
   approveSigningRewards,
   approvedForCurrentRate,
+  getCreditSettings,
   salesUsageLedger,
   reconcileLedger,
   type CheckoutFacts,
@@ -418,21 +419,31 @@ describe('Founder Admin pricing', () => {
     await own.db.execute(sql`delete from credit_rate_versions where note = 'Future test rate'`);
   });
 
-  it('plan allowances and signing rewards wait for approval at the active rate', async () => {
+  it('plan credits and signing rewards are approved at the active rate; approval can be withdrawn', async () => {
     const p = await allowanceProposal(db, { userId: admin });
     const starter = p.plans.find((x) => x.code === 'starter');
     if (starter) expect(starter.proposed).toBe(10); // $9.99 -> 10 credits at $1
-    expect(await approvedForCurrentRate(db, 'allowances')).toBe(false);
+    // The founder's 2026-12-12 decision (migration 0054 on real databases): 10 / 25 / 50 a month.
     await approvePlanAllowances(db, { userId: admin }, { starter: 10, business: 25, team: 50 });
     expect(await approvedForCurrentRate(db, 'allowances')).toBe(true);
+    expect((await getCreditSettings(db)).planAllowances).toMatchObject({
+      starter: 10,
+      business: 25,
+      team: 50,
+    });
     const impact = await signingRewardImpact(db, { userId: admin });
-    expect(impact.perSignerValueMinor).toBe(2000); // 10 + 10 credits = $20
+    expect(impact.perSignerValueMinor).toBe(200); // 1 + 1 credits = $2
     expect(impact.sendValueMinor).toBe(200);
-    expect(impact.approvedForRate).toBe(false);
+    // At most 2 rewarded signers: the requester never gets back more than the request cost.
+    expect(
+      impact.policy.requesterCredits * impact.policy.maxRecipientsPerRequest,
+    ).toBeLessThanOrEqual(impact.sendCredits);
     await approveSigningRewards(db, { userId: admin }, true);
-    expect(await approvedForCurrentRate(db, 'rewards')).toBe(true);
+    expect((await signingRewardImpact(db, { userId: admin })).approvedForRate).toBe(true);
     await approveSigningRewards(db, { userId: admin }, false);
     expect(await approvedForCurrentRate(db, 'rewards')).toBe(false);
+    await approveSigningRewards(db, { userId: admin }, true);
+    expect(await approvedForCurrentRate(db, 'rewards')).toBe(true);
   });
 
   it('the Sales & Usage Ledger separates cash, usage and promotions and reconciles', async () => {
@@ -454,7 +465,7 @@ describe('Founder Admin pricing', () => {
     ).toBe(true);
     const rec = reconcileLedger(mine);
     expect(rec.cash.find((c) => c.currency === 'USD')!.in).toBeGreaterThanOrEqual(3500);
-    expect(rec.creditsUsed).toBeGreaterThanOrEqual(6);
+    expect(rec.creditsUsed).toBeGreaterThanOrEqual(3);
     await expect(
       salesUsageLedger(db, { userId: owner }, { from: new Date(0), to: new Date() }),
     ).rejects.toThrow(/Founder Admin/);

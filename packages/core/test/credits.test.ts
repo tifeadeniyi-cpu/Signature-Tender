@@ -199,7 +199,7 @@ describe('purchases', () => {
       [500, 5],
       [1500, 15],
       [3500, 35],
-      [125000, 1250],
+      [100000, 1000],
     ] as const) {
       const p = await beginCheckout(db, { userId: owner }, personal, {
         kind: 'document_credits',
@@ -214,6 +214,12 @@ describe('purchases', () => {
         amountMinor: 499,
       }),
     ).rejects.toThrow('Minimum credit purchase is $5.00 USD.');
+    await expect(
+      beginCheckout(db, { userId: owner }, personal, {
+        kind: 'document_credits',
+        amountMinor: 100100,
+      }),
+    ).rejects.toThrow('The maximum credit purchase is $1,000.00 USD.');
     await expect(
       beginCheckout(db, { userId: owner }, personal, {
         kind: 'document_credits',
@@ -237,8 +243,8 @@ describe('purchases', () => {
   });
 
   it('keeps personal and organization credits separate', async () => {
-    await buyCredits(org, owner, 5000);
-    expect((await balance(org)).ledger.purchased).toBe(5000);
+    await buyCredits(org, owner, 1000);
+    expect((await balance(org)).ledger.purchased).toBe(1000);
     expect((await balance(personal)).ledger.purchased).toBe(100);
     // A member of another workspace cannot read or spend it.
     await expect(getCreditDashboard(db, { userId: manager }, personal)).rejects.toThrow();
@@ -448,9 +454,9 @@ describe('dashboard and subscriptions', () => {
 
   it('plans include monthly Document Credits by default', () => {
     expect(resolveCreditSettings(null).planAllowances).toEqual({
-      starter: 1000,
-      business: 2500,
-      team: 5000,
+      starter: 10,
+      business: 25,
+      team: 50,
     });
     // An explicit admin choice (even none) wins over the default.
     expect(resolveCreditSettings({ planAllowances: {} }).planAllowances).toEqual({});

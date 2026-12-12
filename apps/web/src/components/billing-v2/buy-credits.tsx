@@ -27,6 +27,8 @@ export interface BuyRate {
   /** Preset amounts (Founder Admin), in display order. */
   options: { credits: number; amountMinor: number }[];
   packages?: number[];
+  /** Stripe Tax is on: tax is worked out at checkout from the billing address. */
+  taxAtCheckout?: boolean;
 }
 
 const fmt = (n: number) => n.toLocaleString('en-US');
@@ -131,8 +133,13 @@ function PurchaseForm({
         ] as [string, string][])
       : []),
     ['Subtotal', valid ? formatMoney(subtotal, rate.currency) : '—'],
-    ['Tax', 'Not charged'],
-    ['Total due', valid ? `${formatMoney(subtotal, rate.currency)} ${rate.currency}` : '—'],
+    ['Tax', rate.taxAtCheckout ? 'Calculated at checkout' : 'Not charged'],
+    [
+      'Total due',
+      valid
+        ? `${formatMoney(subtotal, rate.currency)} ${rate.currency}${rate.taxAtCheckout ? ' + tax' : ''}`
+        : '—',
+    ],
   ];
 
   return (

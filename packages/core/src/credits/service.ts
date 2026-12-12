@@ -158,7 +158,15 @@ export async function approvedForCurrentRate(
 ): Promise<boolean> {
   const [a, usd] = await Promise.all([getPricingApprovals(db), activeUsdRate(db)]);
   const id = what === 'allowances' ? a.allowancesRateId : a.rewardsRateId;
-  return Boolean(usd && id && id === usd.id);
+  if (!usd || !id) return false;
+  if (id === usd.id) return true;
+  // A new version that keeps the price of a credit (for example new purchase limits) keeps the
+  // approval; a different price needs a new one.
+  const [row] = (await (db as Database).execute(sql`
+    select per_100_minor from credit_rate_versions where id = ${id}::uuid`)) as unknown as {
+    per_100_minor: number;
+  }[];
+  return Boolean(row && Number(row.per_100_minor) === usd.per100Minor);
 }
 
 export async function permitted(tx: Tx, workspaceId: string, perm: string): Promise<boolean> {
@@ -245,6 +253,7 @@ export async function activeUsdRate(db: Database | Tx): Promise<CreditRate | nul
 /** Everything a purchase form needs for this workspace: its currency's rate and presets. */
 export async function buyRateFor(db: Database, workspaceId: string) {
   const { packageOptions, rateHeadline } = await import('./rates');
+  const { getTaxSettings } = await import('../billing-tax');
   return withBillingSystem(db, async (tx) => {
     const [acct] = await tx
       .select({ country: schema.billingAccounts.billingCountry })
@@ -261,6 +270,7 @@ export async function buyRateFor(db: Database, workspaceId: string) {
       packages: rate.packages,
       headline: rateHeadline(rate),
       options: packageOptions(rate),
+      taxAtCheckout: (await getTaxSettings(db)).enabled,
     };
   });
 }
@@ -305,6 +315,11 @@ export interface DocBalances {
   totalReserved: number;
   /** End of the current subscription allowance, when one is active. */
   subscriptionPeriodEnd: Date | null;
+  /**
+   * Credits owed after a payment dispute took back credits that were already used. While anything
+   * is owed, credit services are paused; the next purchase pays it back first.
+   */
+  owed: number;
 }
 
 const zeroPools = (): Record<DocPool, number> => ({
@@ -342,6 +357,8 @@ export async function docBalances(tx: Tx, workspaceId: string): Promise<DocBalan
   // An allowance whose period has ended cannot be spent, even before its expiry is written.
   const subActive = Boolean(subEnd && subEnd.getTime() > Date.now());
   if (!subActive) available.subscription = 0;
+  const owed = Math.max(0, -ledger.purchased);
+  if (owed > 0) for (const p of DOC_POOLS) available[p] = 0;
   return {
     ledger,
     reserved,
@@ -349,6 +366,7 @@ export async function docBalances(tx: Tx, workspaceId: string): Promise<DocBalan
     totalAvailable: DOC_POOLS.reduce((s, p) => s + available[p], 0),
     totalReserved: DOC_POOLS.reduce((s, p) => s + reserved[p], 0),
     subscriptionPeriodEnd: subActive ? subEnd : null,
+    owed,
   };
 }
 
@@ -383,6 +401,9 @@ export interface LedgerInsert {
     | 'subscription_grant'
     | 'redemption'
     | 'refund_adjustment'
+    | 'dispute_adjustment'
+    | 'dispute_reinstated'
+    | 'refund_cancelled'
     | 'promotional_grant'
     | 'expiration'
     | 'correction';
@@ -597,6 +618,11 @@ export async function reserveDocumentCredits(
         `This needs ${input.credits.toLocaleString('en-US')} credits but your allocation has ${alloc.remaining.toLocaleString('en-US')} left. Ask a billing administrator to raise it.`,
       );
     const b = await docBalances(tx, workspaceId);
+    if (b.owed > 0)
+      throw new AppError(
+        'conflict',
+        `Credit services are paused: a payment was reversed after ${b.owed.toLocaleString('en-US')} of its credits were used. Your next credit purchase settles this first.`,
+      );
     let spendable = b.totalAvailable;
     // Reserved mode: other members' unspent fixed allocations are set aside for them.
     if (profile?.allocationMode === 'reserved' && alloc.limit === null)
@@ -727,11 +753,13 @@ export async function reversePurchasedCredits(
   target: number,
   key: string,
   note: string,
+  dispute?: { id: string },
 ): Promise<{ reversed: number; shortfall: number }> {
   await lockDocCredits(tx, p.workspaceId);
   const [{ done } = { done: 0 }] = (await tx.execute(sql`
     select coalesce(-sum(delta), 0)::int as done from document_credit_ledger
-    where payment_id = ${p.id}::uuid and entry_type = 'refund_adjustment'`)) as unknown as {
+    where payment_id = ${p.id}::uuid
+      and entry_type in ('refund_adjustment', 'dispute_adjustment', 'refund_cancelled')`)) as unknown as {
     done: number;
   }[];
   const b = await docBalances(tx, p.workspaceId);
@@ -748,10 +776,113 @@ export async function reversePurchasedCredits(
       paymentId: p.id,
       note:
         shortfall > 0
-          ? `${note}. ${shortfall.toLocaleString('en-US')} credits were already used; recovery follows the approved policy.`
+          ? `${note}. ${shortfall.toLocaleString('en-US')} credits were already used.`
           : note,
     });
+  // Refund policy: a refund only ever returns unused credits, so nothing is owed after one. A
+  // dispute (chargeback) also takes back credits already used: the balance goes below zero by
+  // that amount and credit services pause until a purchase pays it back.
+  if (dispute && shortfall > 0)
+    await insertLedger(tx, {
+      workspaceId: p.workspaceId,
+      pool: 'purchased',
+      delta: -shortfall,
+      entryType: 'dispute_adjustment',
+      key: `docdebt:${p.id}:${dispute.id}`,
+      paymentId: p.id,
+      note: `Disputed payment: ${shortfall.toLocaleString('en-US')} credits already used are owed`,
+    });
   return { reversed: n, shortfall };
+}
+
+/** A dispute the business won: every credit the dispute took back is returned. Idempotent. */
+export async function reinstateDisputedCredits(
+  tx: Tx,
+  p: typeof schema.payments.$inferSelect,
+  disputeId: string,
+): Promise<number> {
+  await lockDocCredits(tx, p.workspaceId);
+  const [{ taken } = { taken: 0 }] = (await tx.execute(sql`
+    select coalesce(-sum(delta), 0)::int as taken from document_credit_ledger
+    where payment_id = ${p.id}::uuid
+      and (idempotency_key like ${`docreversal:${p.id}:dispute:${disputeId}%`}
+        or idempotency_key = ${`docdebt:${p.id}:${disputeId}`})`)) as unknown as {
+    taken: number;
+  }[];
+  if (taken <= 0) return 0;
+  await insertLedger(tx, {
+    workspaceId: p.workspaceId,
+    pool: 'purchased',
+    delta: taken,
+    entryType: 'dispute_reinstated',
+    key: `docdispute-won:${p.id}:${disputeId}`,
+    paymentId: p.id,
+    note: 'Dispute closed in our favour: credits restored',
+  });
+  return taken;
+}
+
+/** Self-service refunds: unused purchased credits, within this many days of the purchase. */
+export const CREDIT_REFUND_WINDOW_DAYS = 14;
+
+export interface RefundableCreditPurchase {
+  paymentId: string;
+  paidAt: Date;
+  credits: number;
+  amountMinor: number;
+  currency: string;
+  /** Unused credits from this purchase that can be refunded now. */
+  refundableCredits: number;
+  refundableMinor: number;
+  refundUntil: Date;
+}
+
+/**
+ * Credit purchases still inside the refund window, with what each could refund now. Credits are
+ * spent oldest purchase first in this calculation, so the newest purchases keep their unused
+ * credits; plan and promotional credits are never refundable.
+ */
+export async function refundableCreditPurchases(
+  tx: Tx,
+  workspaceId: string,
+): Promise<RefundableCreditPurchase[]> {
+  const since = new Date(Date.now() - CREDIT_REFUND_WINDOW_DAYS * 86_400_000);
+  const rows = (await tx.execute(sql`
+    select p.id, p.paid_at, p.document_credits as credits, p.amount_cents, p.amount_refunded_cents, p.currency,
+      coalesce((select -sum(l.delta) from document_credit_ledger l where l.payment_id = p.id
+        and l.entry_type in ('refund_adjustment', 'dispute_adjustment', 'refund_cancelled')), 0)::int as reversed
+    from payments p
+    where p.workspace_id = ${workspaceId}::uuid and p.kind = 'document_credits'
+      and p.status in ('paid', 'partially_refunded') and p.paid_at >= ${since.toISOString()}::timestamptz
+      and p.document_credits > 0 and p.stripe_payment_intent_id is not null
+    order by p.paid_at desc`)) as unknown as {
+    id: string;
+    paid_at: string | Date;
+    credits: number;
+    amount_cents: number;
+    amount_refunded_cents: number;
+    currency: string;
+    reversed: number;
+  }[];
+  const b = await docBalances(tx, workspaceId);
+  let unused = b.owed > 0 ? 0 : b.available.purchased;
+  return rows.map((r) => {
+    const left = Math.max(0, r.credits - r.reversed);
+    const n = Math.min(left, unused);
+    unused -= n;
+    const per = r.amount_cents / Math.max(1, r.credits);
+    const paidAt = new Date(r.paid_at);
+    return {
+      paymentId: r.id,
+      paidAt,
+      credits: r.credits,
+      amountMinor: r.amount_cents,
+      currency: r.currency,
+      refundableCredits: n,
+      refundableMinor: Math.min(r.amount_cents - r.amount_refunded_cents, Math.round(n * per)),
+      refundUntil: new Date(paidAt.getTime() + CREDIT_REFUND_WINDOW_DAYS * 86_400_000),
+    };
+  });
 }
 
 /**

@@ -87,6 +87,8 @@ export function buyRate(d: CreditDashboard): BuyRate {
     allowCustom: d.rate.allowCustom,
     headline: d.rate.headline,
     options: d.rate.options,
+    reviewAboveCredits: d.rate.reviewAboveCredits ?? null,
+    taxAtCheckout: d.rate.taxAtCheckout,
   };
 }
 
