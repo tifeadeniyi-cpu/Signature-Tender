@@ -132,9 +132,9 @@ export const DEFAULT_CREDIT_SETTINGS: CreditSettings = {
       status: 'proposed',
     },
   ],
-  // Approved 2026-12-12: monthly Document Credits per plan = monthly USD price in cents
-  // (Starter $9.99 -> 999, Business $24.99 -> 2,499, Team $49.99 -> 4,999). Editable in Founder Admin.
-  planAllowances: { starter: 999, business: 2499, team: 4999 },
+  // Approved 2026-12-12: monthly Document Credits per plan = monthly USD price in cents, rounded up
+  // (Starter $9.99 -> 1,000, Business $24.99 -> 2,500, Team $49.99 -> 5,000). Editable in Founder Admin.
+  planAllowances: { starter: 1000, business: 2500, team: 5000 },
   redemptionOrder: ['subscription', 'promotional', 'purchased'],
   purchasedCreditsExpire: false,
 };
