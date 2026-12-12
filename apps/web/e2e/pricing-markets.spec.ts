@@ -1,59 +1,6 @@
 import { expect, test } from '@playwright/test';
 import postgres from 'postgres';
 import { signUpWithWorkspace } from './auth';
-import { grantCredits } from './credits';
-
-async function textPdf(lines: string[]) {
-  const { PDFDocument, StandardFonts } = await import('pdf-lib');
-  const doc = await PDFDocument.create();
-  const font = await doc.embedFont(StandardFonts.Helvetica);
-  const p = doc.addPage([612, 792]);
-  lines.forEach((t, i) => p.drawText(t, { x: 72, y: 700 - i * 24, size: 14, font }));
-  return Buffer.from(await doc.save());
-}
-
-test('multi-tool workflow: Edit 2 + Watermark 1 + Compress 1 = 4, charged once per step', async ({
-  page,
-}) => {
-  test.setTimeout(180_000);
-  await signUpWithWorkspace(page, 'Flow Maker', 'Flow Studio');
-  await grantCredits('Flow Studio', 10);
-  await page.goto('/app/tools/workflow');
-  await expect(page.getByRole('heading', { name: 'Multi-tool workflow' })).toBeVisible({
-    timeout: 60_000,
-  });
-  await page.waitForLoadState('networkidle');
-  await page.getByTestId('workflow-file').setInputFiles({
-    name: 'memo.pdf',
-    mimeType: 'application/pdf',
-    buffer: await textPdf(['Memo']),
-  });
-  await expect(page.getByRole('heading', { name: 'Tools, in order' })).toBeVisible({
-    timeout: 30_000,
-  });
-  // Choosing tools never charges.
-  for (const t of ['Edit PDF', 'Add Watermark', 'Compress PDF'])
-    await page.getByRole('button', { name: t, exact: true }).click();
-  await expect(page.getByTestId('workflow-total')).toHaveText('4 credits', { timeout: 30_000 });
-  await expect(page.getByTestId('step-cost-edit')).toContainText('2');
-  await page.getByRole('button', { name: /^Run 3 tools/ }).click();
-  await expect(page.getByRole('heading', { name: 'Your document is ready' })).toBeVisible({
-    timeout: 90_000,
-  });
-  const sql = postgres(
-    process.env.TEST_DATABASE_URL_OWNER ??
-      'postgres://st_owner:st_owner@localhost:5432/signature_tender_test',
-    { max: 1, onnotice: () => {} },
-  );
-  try {
-    const [row] = await sql<{ bal: string }[]>`
-      select coalesce(sum(l.delta), 0)::text as bal from document_credit_ledger l
-      join workspaces w on w.id = l.workspace_id where w.name = 'Flow Studio'`;
-    expect(Number(row!.bal)).toBe(6);
-  } finally {
-    await sql.end();
-  }
-});
 
 test('founder: Global Pricing & Markets drafts, previews and the Sales & Usage Ledger', async ({
   page,

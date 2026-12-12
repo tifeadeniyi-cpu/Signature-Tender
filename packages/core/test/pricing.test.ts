@@ -19,9 +19,8 @@ import {
   docBalances,
   createToolSession,
   addToolInput,
+  runTool,
   quoteToolRun,
-  quoteWorkflow,
-  runToolWorkflow,
   quoteServiceCredits,
   quoteService,
   servicePriceSchema,
@@ -238,14 +237,12 @@ describe('service quotes', () => {
     expect(q.units).toBe(1500);
     expect(q.credits).toBe(2);
   });
-});
 
-describe('multi-tool workflow', () => {
-  it('shows each charge and the total, charges per step on success only', async () => {
+  it('charges a tool run once, at the published price version', async () => {
     const s = await createToolSession(
       db,
       { userId: owner },
-      { workspaceId: ws, tool: 'compress' },
+      { workspaceId: ws, tool: 'watermark' },
       LIMITS,
     );
     await addToolInput(
@@ -253,95 +250,25 @@ describe('multi-tool workflow', () => {
       storage,
       { userId: owner },
       s.id,
-      { filename: 'plan.pdf', bytes: await makePdf(2) },
+      { filename: 'memo.pdf', bytes: await textPdf(1) },
       LIMITS,
     );
-    const steps = [
-      {
-        slug: 'edit',
-        params: {
-          objects: [
-            { type: 'text', page: 1, x: 0.1, y: 0.1, width: 0.4, height: 0.05, text: 'Approved' },
-          ],
-        },
+    const params = {
+      params: {
+        op: 'watermark',
+        kind: 'text',
+        text: 'DRAFT',
+        position: 'center',
+        scope: { mode: 'all' },
       },
-      {
-        slug: 'watermark',
-        params: {
-          op: 'watermark',
-          kind: 'text',
-          text: 'DRAFT',
-          position: 'center',
-          scope: { mode: 'all' },
-        },
-      },
-      { slug: 'compress', params: { level: 'balanced' } },
-    ];
-    const q = await quoteWorkflow(db, { userId: owner }, s.id, steps, OPTS);
-    expect(q.steps.map((x) => [x.slug, x.credits])).toEqual([
-      ['edit', 2],
-      ['watermark', 1],
-      ['compress', 1],
-    ]);
-    expect(q.total).toBe(4);
+      runId: 'pricing-water-1',
+    };
     const before = await balance();
-    const r = await runToolWorkflow(
-      db,
-      storage,
-      { userId: owner },
-      s.id,
-      { steps, runId: 'wf-run-0001' },
-      {},
-      OPTS,
-    );
-    expect(r.creditsCharged).toBe(4);
-    expect(await balance()).toBe(before - 4);
-    expect(r.session.tool).toBe('compress');
-    // A retry returns the same result without charging again.
-    const again = await runToolWorkflow(
-      db,
-      storage,
-      { userId: owner },
-      s.id,
-      { steps, runId: 'wf-run-0001' },
-      {},
-      OPTS,
-    );
+    const r = await runTool(db, storage, { userId: owner }, s.id, params, {}, OPTS);
+    expect(r.creditsCharged).toBe(1);
+    const again = await runTool(db, storage, { userId: owner }, s.id, params, {}, OPTS);
     expect(again.replay).toBe(true);
-    expect(await balance()).toBe(before - 4);
-    // Protect must be last.
-    await expect(
-      quoteWorkflow(db, { userId: owner }, s.id, [{ slug: 'protect', params: {} }, ...steps], OPTS),
-    ).rejects.toThrow();
-  }, 60_000);
-
-  it('does not start a workflow the balance cannot finish', async () => {
-    const poor = (await createWorkspace(db, { userId: owner }, { name: 'Empty Co' })).id;
-    const s = await createToolSession(
-      db,
-      { userId: owner },
-      { workspaceId: poor, tool: 'compress' },
-      LIMITS,
-    );
-    await addToolInput(
-      db,
-      storage,
-      { userId: owner },
-      s.id,
-      { filename: 'a.pdf', bytes: await makePdf(1) },
-      LIMITS,
-    );
-    await expect(
-      runToolWorkflow(
-        db,
-        storage,
-        { userId: owner },
-        s.id,
-        { steps: [{ slug: 'compress', params: { level: 'balanced' } }], runId: 'wf-run-poor1' },
-        {},
-        OPTS,
-      ),
-    ).rejects.toThrow(/Not enough Document Credits/);
+    expect(await balance()).toBe(before - 1);
   });
 });
 

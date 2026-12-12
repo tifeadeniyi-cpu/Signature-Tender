@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { ArrowRight, Coins, Sparkles } from 'lucide-react';
+import { ArrowRight, Coins, Layers, Sparkles } from 'lucide-react';
 import {
   getCreditSettings,
   getToolsAdmin,
@@ -92,6 +92,24 @@ export default async function DocumentToolsPage({
         title="Document Tools"
         description="Create, convert, edit, organize and secure your documents."
       />
+
+      {flags.document_workspace_enabled ? (
+        <Card className="flex flex-wrap items-center justify-between gap-4 border-gold/60 bg-soft-gold/20">
+          <div className="flex items-start gap-3">
+            <Layers className="mt-0.5 size-5 text-gold" aria-hidden />
+            <div>
+              <p className="font-semibold text-heading">Document Workspace</p>
+              <p className="text-sm">
+                Upload once, then chain tools like Edit, Merge, Protect and Send for Signature
+                without re-uploading.
+              </p>
+            </div>
+          </div>
+          <Link href="/app/tools/workspace" className={buttonClass('primary')}>
+            Open Document Workspace <ArrowRight className="size-4" aria-hidden />
+          </Link>
+        </Card>
+      ) : null}
 
       {latest ? (
         <Card className="flex flex-wrap items-center justify-between gap-4 border-gold/60 bg-ivory">

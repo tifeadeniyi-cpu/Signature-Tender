@@ -164,12 +164,6 @@ export function ToolsGrid({
           </button>
         ))}
         <Link
-          href="/app/tools/workflow"
-          className="rounded-lg border border-gold bg-ivory px-4 py-2 text-sm font-semibold text-heading hover:bg-soft-gold"
-        >
-          Multi-tool workflow
-        </Link>
-        <Link
           href="/app/tools/activity"
           className="rounded-lg border border-border bg-white px-4 py-2 text-sm font-semibold text-heading hover:border-gold"
         >

@@ -81,7 +81,7 @@ request. They are shown separately ("Signing credits") and are never converted.
 
 ## Pricing update: 1 credit = $1.00 (2026-12-12, staging)
 
-Migration `0052_pricing_versions` retired the $0.01 rates and published new versions. Past purchases,
+Migration `0053_pricing_versions` retired the $0.01 rates and published new versions. Past purchases,
 balances and ledger rows are untouched; nothing was converted.
 
 - **Rates:** USD $1.00, CAD $1.40, GBP £0.75, AUD $1.55 per credit. Presets $10, $20, $50, $100,

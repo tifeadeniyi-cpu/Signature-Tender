@@ -29,6 +29,7 @@ import { PageHeader } from '@/components/ui/page-header';
 import { Card, CardHeader } from '@/components/ui/card';
 import { Alert, Badge } from '@/components/ui/feedback';
 import { buttonClass } from '@/components/ui/button';
+import { toolFlags } from '@/lib/document-tools';
 import { StatusBadge } from '@/components/documents/status-badge';
 import { colorFor } from '@/components/documents/colors';
 import { RequestActions } from './request-actions';
@@ -192,6 +193,8 @@ export default async function DocumentPage({
     </Card>
   );
 
+  const tf = await toolFlags().catch(() => null);
+  const workspaceOn = Boolean(tf?.document_tools_enabled && tf.document_workspace_enabled);
   return (
     <div className="mx-auto max-w-6xl">
       <PageHeader
@@ -202,7 +205,17 @@ export default async function DocumentPage({
             : `Prepared by ${r.senderName}. Not sent yet.`
         }
         actions={
-          <StatusBadge status={doc.document.status} requestStatus={r.status} isTest={r.isTest} />
+          <div className="flex flex-wrap items-center gap-2">
+            {workspaceOn ? (
+              <Link
+                href={`/app/tools/workspace?document=${id}`}
+                className={buttonClass('secondary', 'sm')}
+              >
+                <Pencil className="size-4" aria-hidden /> Open in Document Workspace
+              </Link>
+            ) : null}
+            <StatusBadge status={doc.document.status} requestStatus={r.status} isTest={r.isTest} />
+          </div>
         }
       />
       {awaitingMe ? (

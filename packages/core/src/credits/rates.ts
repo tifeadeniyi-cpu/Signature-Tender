@@ -148,7 +148,7 @@ export interface CreditSettings {
   purchasedCreditsExpire: boolean;
 }
 
-/** Staging baseline from the tool registry (10–30 credits). Proposed; Founder Admin overrides. */
+/** Fallback from the tool registry at 1 credit = $1.00; the published service prices override it. */
 export const DEFAULT_CREDIT_SETTINGS: CreditSettings = {
   serviceCosts: [
     ...TOOLS.filter((t) => t.plannedCredits && t.workspace).map((t): ServiceCost => ({
@@ -162,14 +162,14 @@ export const DEFAULT_CREDIT_SETTINGS: CreditSettings = {
       service: 'self-sign',
       label: 'Sign for Yourself',
       category: 'signing',
-      credits: 99,
+      credits: 2,
       status: 'proposed',
     },
     {
       service: 'send-for-signature',
       label: 'Send for Signature',
       category: 'signing',
-      credits: 20,
+      credits: 2,
       status: 'proposed',
     },
   ],

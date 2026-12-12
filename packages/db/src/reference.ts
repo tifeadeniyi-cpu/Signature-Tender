@@ -312,6 +312,13 @@ export const FEATURE_FLAGS = [
     environments: ['development', 'test', 'staging'],
   },
   {
+    key: 'document_workspace_enabled',
+    description:
+      'Document Workspace: chain several Document Tools on one upload (workflows, presets). Staging only.',
+    enabled: true,
+    environments: ['development', 'test', 'staging'],
+  },
+  {
     key: 'document_tools_checkout_enabled',
     description: 'Buying Document Credits with Stripe (test mode on staging). Staging only.',
     enabled: true,
