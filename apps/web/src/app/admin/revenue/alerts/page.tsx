@@ -22,6 +22,7 @@ const KIND: Record<string, string> = {
   payment_failures: 'Failed payments',
   webhook_backlog: 'Stripe notifications',
   chain_broken: 'Log integrity',
+  threshold: 'Alert threshold',
 };
 
 /** Finance alerts, the reconciliation status, and the tamper-evident log of staff money actions. */

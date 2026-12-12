@@ -60,6 +60,9 @@ export interface ChargeFacts {
   fee: number | null;
   net: number | null;
   settlementCurrency: string | null;
+  /** Stripe's balance transaction amount and exchange rate (settlement currency), when known. */
+  settlementAmount?: number | null;
+  exchangeRate?: number | null;
   availableOn: Date | null;
   livemode: boolean;
   created: Date;
@@ -86,6 +89,8 @@ export async function recordCharge(db: Database, f: ChargeFacts) {
       feeCents: f.fee,
       netCents: f.net,
       settlementCurrency: f.settlementCurrency?.toUpperCase() ?? null,
+      settlementAmountCents: f.settlementAmount ?? null,
+      exchangeRate: f.exchangeRate == null ? null : String(f.exchangeRate),
       availableOn: f.availableOn,
       livemode: f.livemode,
       chargedAt: f.created,
@@ -101,6 +106,8 @@ export async function recordCharge(db: Database, f: ChargeFacts) {
           // A later event without the fee must not erase a fee already recorded.
           feeCents: sql`coalesce(excluded.fee_cents, ${schema.paymentCharges.feeCents})`,
           netCents: sql`coalesce(excluded.net_cents, ${schema.paymentCharges.netCents})`,
+          settlementAmountCents: sql`coalesce(excluded.settlement_amount_cents, ${schema.paymentCharges.settlementAmountCents})`,
+          exchangeRate: sql`coalesce(excluded.exchange_rate, ${schema.paymentCharges.exchangeRate})`,
           balanceTransactionId: sql`coalesce(excluded.balance_transaction_id, ${schema.paymentCharges.balanceTransactionId})`,
           paymentId: sql`coalesce(excluded.payment_id, ${schema.paymentCharges.paymentId})`,
           studioPurchaseId: sql`coalesce(excluded.studio_purchase_id, ${schema.paymentCharges.studioPurchaseId})`,

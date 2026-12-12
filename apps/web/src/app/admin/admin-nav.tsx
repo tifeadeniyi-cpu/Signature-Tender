@@ -19,6 +19,7 @@ import {
   type LucideIcon,
   ChartColumn,
   Landmark,
+  BookOpenCheck,
 } from 'lucide-react';
 import { BRAND_ASSETS } from '@/lib/brand-assets';
 import { cn } from '@/lib/cn';
@@ -58,6 +59,20 @@ const SECTIONS: Section[] = [
       { tab: 'credits', label: 'Credits', permission: 'revenue.view' },
       { tab: 'refunds', label: 'Refunds & Disputes', permission: 'revenue.view' },
       { tab: 'analytics', label: 'Revenue Analytics' },
+    ],
+  },
+  {
+    href: '/admin/ledger',
+    label: 'Sales & Usage Ledger',
+    icon: BookOpenCheck,
+    permission: 'revenue.view',
+    // 'overview' is the nav's name for "no tab": the ledger's All Transactions.
+    children: [
+      { tab: 'overview', label: 'All Transactions' },
+      { tab: 'sales', label: 'Sales & Payments' },
+      { tab: 'usage', label: 'Service Usage' },
+      { tab: 'credits', label: 'Credit Ledger' },
+      { tab: 'reconciliation', label: 'Reconciliation' },
     ],
   },
   {
