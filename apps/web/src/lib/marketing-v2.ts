@@ -1,6 +1,7 @@
 import 'server-only';
 import { cache } from 'react';
 import {
+  activeServicePricing,
   getConfigValue,
   isFeatureEnabled,
   packageOptions,
@@ -43,13 +44,17 @@ export const getCreditProposal = cache(async (): Promise<CreditProposal | null> 
     null,
   ).catch(() => null);
   if (!v || !Array.isArray(v.packages)) return null;
-  // The published sale rate is authoritative (1 credit = $1.00): public packages always match
+  // The published sale rate is authoritative (100 credits = $1.00): public packages always match
   // what the purchase page charges.
   const usd = await publicUsdRate(db()).catch(() => null);
   if (!usd) return v;
   const uses = new Map(v.packages.map((p) => [p.credits, p.use]));
+  // Typical usage shows the published service prices, never older proposal figures.
+  const pricing = await activeServicePricing(db()).catch(() => null);
+  const priced = new Map(pricing?.prices.map((p) => [p.service, p.credits]) ?? []);
   return {
     ...v,
+    usage: (v.usage ?? []).map((u) => ({ ...u, credits: priced.get(u.tool) ?? u.credits })),
     referenceCents: usd.per100Minor / 100,
     currency: 'USD',
     packages: packageOptions(usd)

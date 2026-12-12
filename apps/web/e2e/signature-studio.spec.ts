@@ -34,8 +34,7 @@ async function shot(page: Page, name: string, locator?: string) {
   if (locator) {
     await page.addStyleTag({ content: 'header{position:static!important}' });
     await page.locator(locator).screenshot({ path: file });
-  }
-  else await page.screenshot({ path: file, fullPage: false });
+  } else await page.screenshot({ path: file, fullPage: false });
 }
 
 async function makePdf() {
@@ -77,7 +76,9 @@ test('design as a guest, sign up, pay $0.99 and download the files', async ({ pa
   await fakeStripeJs(page);
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto('/signature-studio');
-  await expect(page.getByRole('heading', { level: 1, name: 'Create Your Own Handwritten Signature' })).toBeVisible();
+  await expect(
+    page.getByRole('heading', { level: 1, name: 'Create Your Own Handwritten Signature' }),
+  ).toBeVisible();
   await shot(page, '01-landing');
   await page.getByRole('link', { name: 'Design My Signature — Free Preview' }).click();
   await expect(page.getByRole('heading', { name: 'Try the Signature Studio' })).toBeVisible();
@@ -117,7 +118,9 @@ test('design as a guest, sign up, pay $0.99 and download the files', async ({ pa
   await page.getByRole('button', { name: 'Dark navy' }).click();
   await shot(page, '06-preview-navy', '#studio');
   await page.getByRole('button', { name: 'Actual size' }).click();
-  await expect(page.getByText('Shown at about the size it appears on a signed document.')).toBeVisible();
+  await expect(
+    page.getByText('Shown at about the size it appears on a signed document.'),
+  ).toBeVisible();
   await page.getByRole('button', { name: 'Actual size' }).click();
   await page.getByRole('button', { name: 'White paper' }).click();
 
@@ -138,7 +141,9 @@ test('design as a guest, sign up, pay $0.99 and download the files', async ({ pa
   const designId = designUrl.split('/').pop()!;
 
   // Returning from Stripe without paying unlocks nothing.
-  const blocked = await page.request.get(`/api/studio/download?d=${designId}&f=png&b=white&e=9999999999&s=${'0'.repeat(64)}`);
+  const blocked = await page.request.get(
+    `/api/studio/download?d=${designId}&f=png&b=white&e=9999999999&s=${'0'.repeat(64)}`,
+  );
   expect(blocked.status()).toBe(403);
 
   // Payment opens in a pop-up on the same page instead of leaving the site.
@@ -148,16 +153,23 @@ test('design as a guest, sign up, pay $0.99 and download the files', async ({ pa
   expect(page.url()).toBe(designUrl);
   await shot(page, '08b-payment-popup');
   await payDialog.getByRole('button', { name: 'Pay with test card' }).click();
-  await expect(page.getByRole('heading', { name: 'Your Custom Signature Is Ready' })).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole('heading', { name: 'Your Custom Signature Is Ready' })).toBeVisible({
+    timeout: 20_000,
+  });
   // Still signed in: the header offers the dashboard, not "Sign In".
-  await expect(page.getByRole('banner').getByRole('link', { name: 'Go to Dashboard' })).toBeVisible();
+  await expect(
+    page.getByRole('banner').getByRole('link', { name: 'Go to Dashboard' }),
+  ).toBeVisible();
   await expect(page.getByRole('banner').getByRole('link', { name: 'Sign In' })).toHaveCount(0);
   await expect(page.getByText('Saved to Your Signature Library')).toBeVisible();
   await shot(page, '09-download-window');
 
   // Downloads: transparent PNG, true-vector SVG, JPG and a zip of all three.
   const dl = async (name: string) => {
-    const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name }).click()]);
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByRole('button', { name }).click(),
+    ]);
     const file = await download.path();
     return { name: download.suggestedFilename(), body: await fs.readFile(file!) };
   };
@@ -177,7 +189,9 @@ test('design as a guest, sign up, pay $0.99 and download the files', async ({ pa
   // Signed out, nothing downloads; signing in brings the buyer straight back to their files.
   const fresh = await browser.newContext();
   const out = await fresh.newPage();
-  const noSession = await out.request.get(`/api/studio/download?d=${designId}&f=png&b=white&e=9999999999&s=${'0'.repeat(64)}`);
+  const noSession = await out.request.get(
+    `/api/studio/download?d=${designId}&f=png&b=white&e=9999999999&s=${'0'.repeat(64)}`,
+  );
   expect(noSession.status()).toBe(401);
   await out.goto(`/signature-studio/design/${designId}`);
   await expect(out).toHaveURL(/\/sign-in\?next=/);
@@ -196,7 +210,9 @@ test('design as a guest, sign up, pay $0.99 and download the files', async ({ pa
   // The library lists the purchase; editing it makes a new draft and never changes it.
   await page.goto('/signature-studio/library');
   await expect(page.getByRole('heading', { name: 'My Signatures' })).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Purchased' }).getByText('Jordan Lee')).toBeVisible();
+  await expect(
+    page.getByRole('region', { name: 'Purchased' }).getByText('Jordan Lee'),
+  ).toBeVisible();
   await shot(page, '10-library');
 
   // Signed-in users also get Signature Studio in the app menu.
@@ -206,7 +222,11 @@ test('design as a guest, sign up, pay $0.99 and download the files', async ({ pa
     await page.getByRole('button', { name: 'Create workspace' }).click();
     await expect(page).toHaveURL(/\/app$/);
   }
-  await page.getByRole('navigation').getByRole('link', { name: 'Signature Studio' }).first().click();
+  await page
+    .getByRole('navigation')
+    .getByRole('link', { name: 'Signature Studio' })
+    .first()
+    .click();
   await expect(page).toHaveURL(/\/app\/signature-studio$/);
   await expect(page.getByRole('heading', { name: 'Signature Studio', level: 1 })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Download — $0.99' })).toBeVisible();
@@ -222,7 +242,10 @@ test('design as a guest, sign up, pay $0.99 and download the files', async ({ pa
   await expect(appPay).toHaveCount(0);
   await expect(page).toHaveURL(/\/app\/signature-studio$/);
   await shot(page, '11b-app-ready');
-  const [appPng] = await Promise.all([page.waitForEvent('download'), ready.getByRole('button', { name: 'Download Transparent PNG' }).click()]);
+  const [appPng] = await Promise.all([
+    page.waitForEvent('download'),
+    ready.getByRole('button', { name: 'Download Transparent PNG' }).click(),
+  ]);
   expect(appPng.suggestedFilename()).toMatch(/\.png$/);
   await ready.getByRole('button', { name: 'Close' }).click();
   await expect(page.getByRole('heading', { name: 'Signature Studio', level: 1 })).toBeVisible();
@@ -234,7 +257,9 @@ test('design as a guest, sign up, pay $0.99 and download the files', async ({ pa
   await signUp(p2, 'Taylor Smith');
   const res = await p2.goto(`/signature-studio/design/${designId}`);
   expect(res?.status()).toBe(404);
-  const denied = await p2.request.get(`/api/studio/download?d=${designId}&f=png&b=white&e=9999999999&s=${'0'.repeat(64)}`);
+  const denied = await p2.request.get(
+    `/api/studio/download?d=${designId}&f=png&b=white&e=9999999999&s=${'0'.repeat(64)}`,
+  );
   expect(denied.status()).toBe(403);
   await other.close();
 
@@ -242,7 +267,9 @@ test('design as a guest, sign up, pay $0.99 and download the files', async ({ pa
   const sender = await (await browser.newContext()).newPage();
   await signUpWithWorkspace(sender, 'Alex Morgan', 'Morgan Events');
   await sender.goto('/app/documents/new');
-  await sender.getByLabel('PDF file').setInputFiles({ name: 'Booking.pdf', mimeType: 'application/pdf', buffer: await makePdf() });
+  await sender
+    .getByLabel('PDF file')
+    .setInputFiles({ name: 'Booking.pdf', mimeType: 'application/pdf', buffer: await makePdf() });
   await sender.getByLabel('Document type').selectOption('agreement');
   await sender.getByRole('button', { name: 'Upload and continue' }).click();
   await expect(sender).toHaveURL(/signers$/);
@@ -267,7 +294,9 @@ test('design as a guest, sign up, pay $0.99 and download the files', async ({ pa
   await page.getByRole('button', { name: 'Next Field' }).click();
   const tools = page.getByRole('complementary', { name: 'Signing tools' });
   await expect(tools.getByRole('tab', { name: 'Mine' })).toHaveAttribute('aria-selected', 'true');
-  await expect(tools.getByText('My Signatures from Signature Studio. Using one adds no fee.')).toBeVisible();
+  await expect(
+    tools.getByText('My Signatures from Signature Studio. Using one adds no fee.'),
+  ).toBeVisible();
   await shot(page, '14-use-in-signing');
   await tools.getByRole('button', { name: 'Use This Signature' }).click();
   await expect(page.getByText('1 of 1 completed')).toBeVisible();
@@ -283,12 +312,24 @@ test('design as a guest, sign up, pay $0.99 and download the files', async ({ pa
       (select count(*)::int from signature_entitlements e where e.signature_design_id = d.id and e.access_status = 'active') as ents,
       (select count(*)::int from signature_assets a where a.signature_design_id = d.id and a.status = 'ready') as assets
     from signature_purchases p join signature_designs d on d.id = p.signature_design_id where d.id = ${designId}`;
-  expect(row).toMatchObject({ payment_status: 'paid', amount_cents: 99, status: 'purchased', ents: 1 });
+  expect(row).toMatchObject({
+    payment_status: 'paid',
+    amount_cents: 99,
+    status: 'purchased',
+    ents: 1,
+  });
   expect(row!.assets).toBeGreaterThanOrEqual(3);
 });
 
-test('mobile: tools sit under the canvas and drawing does not scroll the page', async ({ browser }) => {
-  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+test('mobile: tools sit under the canvas and drawing does not scroll the page', async ({
+  browser,
+}) => {
+  const ctx = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    deviceScaleFactor: 2,
+    isMobile: true,
+    hasTouch: true,
+  });
   const page = await ctx.newPage();
   await page.goto('/signature-studio#studio');
   await page.getByLabel('Your name').fill('Alex Morgan');
@@ -298,7 +339,9 @@ test('mobile: tools sit under the canvas and drawing does not scroll the page', 
   await canvas.scrollIntoViewIfNeeded();
   await shot(page, '12-mobile-draw');
   await page.getByRole('tab', { name: 'Type & Style' }).click();
-  await page.getByRole('heading', { name: 'Signature styles', exact: true }).scrollIntoViewIfNeeded();
+  await page
+    .getByRole('heading', { name: 'Signature styles', exact: true })
+    .scrollIntoViewIfNeeded();
   await shot(page, '13-mobile-styles');
   await ctx.close();
   void __dirname;

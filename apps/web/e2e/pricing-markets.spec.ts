@@ -21,7 +21,7 @@ test('founder: Global Pricing & Markets drafts, previews and the Sales & Usage L
     await expect(page.getByRole('heading', { name: 'Global Pricing & Markets' })).toBeVisible({
       timeout: 60_000,
     });
-    await expect(page.getByRole('cell', { name: '1 Credit = $1.00' })).toBeVisible();
+    await expect(page.getByRole('cell', { name: '100 Credits = $1.00' })).toBeVisible();
     for (const t of [
       'Credit Conversion',
       'Credit Packages',
@@ -39,16 +39,19 @@ test('founder: Global Pricing & Markets drafts, previews and the Sales & Usage L
     await page.goto('/admin/pricing-markets?tab=services');
     await page.getByRole('button', { name: 'Edit prices (start a draft)' }).click();
     await expect(page.getByText('Draft open')).toBeVisible({ timeout: 30_000 });
-    await page.getByLabel('Compress PDF credits', { exact: true }).fill('2');
+    await page.getByLabel('Compress PDF credits', { exact: true }).fill('200');
     await page.getByRole('button', { name: 'Save draft and preview' }).click();
-    await expect(page.getByTestId('price-preview')).toContainText('Compress PDF: credits 1 → 2', {
-      timeout: 30_000,
-    });
+    await expect(page.getByTestId('price-preview')).toContainText(
+      'Compress PDF: credits 100 → 200',
+      {
+        timeout: 30_000,
+      },
+    );
     // A minimum charge above a service's price blocks publishing.
     await page.getByLabel('Minimum charge per operation (USD)').fill('2.00');
     await page.getByRole('button', { name: 'Save draft and preview' }).click();
     await expect(page.getByTestId('price-preview')).toContainText(
-      'Merge PDF: 1 credit is $1.00, below the $2.00 minimum charge.',
+      'Merge PDF: 100 credits is $1.00, below the $2.00 minimum charge.',
       { timeout: 30_000 },
     );
     await page.getByRole('button', { name: 'Publish pricing' }).click();

@@ -19,23 +19,35 @@ test.afterAll(async () => {
   await sql.end();
 });
 
-test('Signature Studio workspace: design, save, style, pay, download, library and templates', async ({ page }) => {
+test('Signature Studio workspace: design, save, style, pay, download, library and templates', async ({
+  page,
+}) => {
   test.setTimeout(420_000);
   await fakeStripeJs(page);
   const email = await signUpWithWorkspace(page, 'Jordan Ellis', 'Ellis Studio');
 
   await page.goto('/app/signature-studio');
-  await expect(page.getByRole('heading', { name: 'Signature Studio', level: 1 })).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByRole('heading', { name: 'Signature Studio', level: 1 })).toBeVisible({
+    timeout: 60_000,
+  });
   await expect(page.getByText('Create Your Custom Signature')).toBeVisible();
   for (const t of ['Create Signature', 'My Signatures', 'Signature Templates', 'Saved Styles'])
-    await expect(page.getByRole('navigation', { name: 'Signature Studio' }).getByRole('link', { name: t })).toBeVisible();
+    await expect(
+      page.getByRole('navigation', { name: 'Signature Studio' }).getByRole('link', { name: t }),
+    ).toBeVisible();
   const ws = page.getByTestId('studio-workspace');
-  await expect(ws.getByRole('tab', { name: 'Type Signature' })).toHaveAttribute('aria-selected', 'true');
+  await expect(ws.getByRole('tab', { name: 'Type Signature' })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
 
   // Type, pick a style, ink and thickness: the canvas and preview follow.
   await ws.getByLabel('Your name').fill('Jordan Ellis');
   await ws.getByRole('button', { name: 'Allura style' }).click();
-  await expect(ws.getByRole('button', { name: 'Allura style' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(ws.getByRole('button', { name: 'Allura style' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
   await expect(ws.getByLabel('Font style')).toHaveValue('allura');
   await ws.getByRole('radio', { name: 'Burgundy' }).click();
   await expect(ws.getByRole('radio', { name: 'Burgundy' })).toHaveAttribute('aria-checked', 'true');
@@ -51,7 +63,10 @@ test('Signature Studio workspace: design, save, style, pay, download, library an
   await ws.getByRole('button', { name: 'Zoom in' }).click();
   await expect(ws.getByText('125%')).toBeVisible();
   await ws.getByRole('button', { name: 'Clear' }).click();
-  await page.getByRole('dialog', { name: 'Clear the canvas?' }).getByRole('button', { name: 'Clear' }).click();
+  await page
+    .getByRole('dialog', { name: 'Clear the canvas?' })
+    .getByRole('button', { name: 'Clear' })
+    .click();
   await expect(ws.getByLabel('Your name')).toHaveValue('');
   await ws.getByRole('button', { name: 'Undo' }).click();
   await expect(ws.getByLabel('Your name')).toHaveValue('Jordan Ellis');
@@ -87,7 +102,10 @@ test('Signature Studio workspace: design, save, style, pay, download, library an
   await ready.getByRole('button', { name: 'Close' }).click();
 
   // My Signatures: the purchase is clearly separate from drafts; archive and restore.
-  await page.getByRole('navigation', { name: 'Signature Studio' }).getByRole('link', { name: 'My Signatures' }).click();
+  await page
+    .getByRole('navigation', { name: 'Signature Studio' })
+    .getByRole('link', { name: 'My Signatures' })
+    .click();
   const lib = page.getByTestId('my-signatures');
   await expect(lib).toBeVisible({ timeout: 60_000 });
   await lib.getByRole('button', { name: 'Purchased', exact: true }).click();
@@ -97,20 +115,31 @@ test('Signature Studio workspace: design, save, style, pay, download, library an
   await card.getByRole('button', { name: 'Archive' }).click();
   await expect(page.getByText('Success: Archived.')).toBeVisible();
   await lib.getByRole('button', { name: 'Archived', exact: true }).click();
-  await lib.getByRole('listitem').filter({ hasText: 'My Signature — Formal' }).getByRole('button', { name: 'Restore' }).click();
+  await lib
+    .getByRole('listitem')
+    .filter({ hasText: 'My Signature — Formal' })
+    .getByRole('button', { name: 'Restore' })
+    .click();
   await expect(page.getByText('Success: Restored.')).toBeVisible();
 
   // A purchased design downloads again at no charge from its own page.
   await lib.getByRole('button', { name: 'All', exact: true }).click();
-  await lib.getByRole('listitem').filter({ hasText: 'My Signature — Formal' }).getByRole('link', { name: 'Edit My Signature — Formal' }).click();
-  await expect(page.getByRole('button', { name: 'Download Signature', exact: true })).toBeVisible({ timeout: 60_000 });
+  await lib
+    .getByRole('listitem')
+    .filter({ hasText: 'My Signature — Formal' })
+    .getByRole('link', { name: 'Edit My Signature — Formal' })
+    .click();
+  await expect(page.getByRole('button', { name: 'Download Signature', exact: true })).toBeVisible({
+    timeout: 60_000,
+  });
   await expect(page.getByRole('button', { name: 'Use in Signature Tender' })).toBeVisible();
   const [again] = await Promise.all([
     page.waitForEvent('download'),
     page.getByRole('button', { name: 'Download Signature', exact: true }).click(),
   ]);
   expect(again.suggestedFilename()).toMatch(/\.png$/);
-  const purchases = await sql`select count(*)::int as n from signature_purchases p join "user" u on u.id = p.owner_user_id where u.email = ${email} and p.payment_status = 'paid'`;
+  const purchases =
+    await sql`select count(*)::int as n from signature_purchases p join "user" u on u.id = p.owner_user_id where u.email = ${email} and p.payment_status = 'paid'`;
   expect(purchases[0]!.n).toBe(1);
   // Changing it is a new design, disclosed before any payment.
   await page.getByRole('radio', { name: 'Forest green' }).click();
@@ -122,18 +151,35 @@ test('Signature Studio workspace: design, save, style, pay, download, library an
     expect(d.message()).toContain('Leave the editor?');
     void d.accept();
   });
-  await page.getByRole('navigation', { name: 'Signature Studio' }).getByRole('link', { name: 'Signature Templates' }).click();
+  await page
+    .getByRole('navigation', { name: 'Signature Studio' })
+    .getByRole('link', { name: 'Signature Templates' })
+    .click();
   await expect(page.getByTestId('template-gallery')).toBeVisible({ timeout: 60_000 });
   await page.getByRole('button', { name: 'Formal', exact: true }).click();
   await page.getByRole('link', { name: 'Use the Notary template' }).click();
-  await expect(page.getByTestId('studio-workspace').getByLabel('Font style')).toHaveValue('pinyon-script', { timeout: 60_000 });
-  await expect(page.getByTestId('studio-workspace').getByLabel('Your name')).toHaveValue('Jordan Ellis');
+  await expect(page.getByTestId('studio-workspace').getByLabel('Font style')).toHaveValue(
+    'pinyon-script',
+    { timeout: 60_000 },
+  );
+  await expect(page.getByTestId('studio-workspace').getByLabel('Your name')).toHaveValue(
+    'Jordan Ellis',
+  );
 
   // Saved Styles apply settings, not artwork.
-  await page.getByRole('navigation', { name: 'Signature Studio' }).getByRole('link', { name: 'Saved Styles' }).click();
+  await page
+    .getByRole('navigation', { name: 'Signature Studio' })
+    .getByRole('link', { name: 'Saved Styles' })
+    .click();
   const styles = page.getByTestId('saved-styles');
   await expect(styles.getByText('Formal burgundy')).toBeVisible({ timeout: 60_000 });
   await styles.getByRole('link', { name: 'Apply' }).click();
-  await expect(page.getByTestId('studio-workspace').getByLabel('Font style')).toHaveValue('allura', { timeout: 60_000 });
-  await expect(page.getByRole('radio', { name: 'Burgundy' })).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByTestId('studio-workspace').getByLabel('Font style')).toHaveValue(
+    'allura',
+    { timeout: 60_000 },
+  );
+  await expect(page.getByRole('radio', { name: 'Burgundy' })).toHaveAttribute(
+    'aria-checked',
+    'true',
+  );
 });

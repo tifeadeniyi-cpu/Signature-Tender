@@ -66,7 +66,7 @@ export function PricingV2({
   faq,
 }: PricingV2Props) {
   const cur = credits?.currency ?? 'USD';
-  const ref = credits ? money(credits.referenceCents, cur) : null;
+  const ref = credits ? money(Math.round(credits.referenceCents * 100), cur) : null;
   const proposed = credits?.status !== 'approved';
   return (
     <>
@@ -199,7 +199,7 @@ export function PricingV2({
                     {[
                       'Use credits across eligible document tools and eSignature services',
                       ref
-                        ? `One credit equals ${ref} ${cur} reference value (or country equivalent)`
+                        ? `100 credits equal ${ref} ${cur} (or country equivalent)`
                         : 'One balance for many tasks',
                       'Handle a wide range of document tasks from one balance',
                       ...(credits && !credits.purchasedCreditsExpire
@@ -214,7 +214,7 @@ export function PricingV2({
                   </ul>
                   {ref ? (
                     <div className="self-start rounded-xl bg-white px-5 py-4 text-center shadow-sm">
-                      <p className="text-xs font-semibold text-heading">1 Credit =</p>
+                      <p className="text-xs font-semibold text-heading">100 Credits =</p>
                       <p className="font-display text-4xl text-heading">{ref}</p>
                       <p className="text-xs">({cur} reference value)</p>
                     </div>
@@ -380,7 +380,7 @@ export function PricingV2({
                               {u.credits} credits
                             </span>{' '}
                             <span className="text-slate-500">
-                              ({money(u.credits * credits.referenceCents, cur)})
+                              ({money(Math.round(u.credits * credits.referenceCents), cur)})
                             </span>
                           </td>
                         </tr>

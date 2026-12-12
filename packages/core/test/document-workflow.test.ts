@@ -318,9 +318,9 @@ describe('document workspace workflows', () => {
       v = await configure(v, [WATERMARK, { level: 'low' }]);
       // Choosing and configuring tools is free.
       expect(await balance()).toBe(start);
-      expect(v.quote.total).toBe(2);
-      expect(v.quote.shortfall).toBe(Math.max(0, 2 - (v.quote.available ?? 0)));
-      if ((v.quote.available ?? 0) < 2) await buyCredits(10);
+      expect(v.quote.total).toBe(200);
+      expect(v.quote.shortfall).toBe(Math.max(0, 200 - (v.quote.available ?? 0)));
+      if ((v.quote.available ?? 0) < 200) await buyCredits(1000);
       const before = await balance();
       // A lower approved amount than the quote is refused before anything runs.
       await expect(
@@ -341,11 +341,11 @@ describe('document workspace workflows', () => {
         storage,
         me(),
         v.id,
-        { stepId: v.steps[0]!.id, runId: id, maxCredits: 1 },
+        { stepId: v.steps[0]!.id, runId: id, maxCredits: 100 },
         {},
         OPTS,
       );
-      expect(first.creditsCharged).toBe(1);
+      expect(first.creditsCharged).toBe(100);
       // The same click again (lost response) is not charged twice.
       const dup = await runWorkflowStep(
         db,
@@ -358,10 +358,10 @@ describe('document workspace workflows', () => {
       );
       expect(dup.creditsCharged).toBe(0);
       v = await runAll(first.view);
-      expect(await balance()).toBe(before - 2);
+      expect(await balance()).toBe(before - 200);
       expect(v.quote.total).toBe(0);
       const hist = await listWorkflows(db, me(), ws);
-      expect(hist.find((h) => h.id === v.id)!.creditsCharged).toBe(2);
+      expect(hist.find((h) => h.id === v.id)!.creditsCharged).toBe(200);
       // A failed step charges nothing.
       let f = await newWorkflow(['organize']);
       f = await configure(f, [{ pages: [{ page: 9 }] }]);
@@ -377,7 +377,7 @@ describe('document workspace workflows', () => {
   it('hands the final PDF to the signing wizard only when earlier steps are done', async () => {
     let v = await newWorkflow(['watermark', 'send-for-signature']);
     expect(v.steps[1]!.billedBySigning).toBe(true);
-    expect(v.quote.signingCredits).toBe(2);
+    expect(v.quote.signingCredits).toBe(200);
     await expect(
       saveWorkflowResult(db, storage, me(), v.id, { forSigning: true }, DOC_LIMITS, {}, OPTS),
     ).rejects.toThrow(/remaining steps/);
@@ -447,9 +447,9 @@ describe('document workspace workflows', () => {
   it('shows every tool with its price and why it cannot be used', async () => {
     const v = await newWorkflow([]);
     const byTool = Object.fromEntries(v.tools.map((t) => [t.slug, t]));
-    expect(byTool['merge']!.credits).toBe(1);
-    expect(byTool['ocr']!.credits).toBe(3);
-    expect(byTool['send-for-signature']!.credits).toBe(2);
+    expect(byTool['merge']!.credits).toBe(100);
+    expect(byTool['ocr']!.credits).toBe(300);
+    expect(byTool['send-for-signature']!.credits).toBe(200);
     expect(byTool['watermark']!.status).toBe('available');
     expect(v.recommended.length).toBeGreaterThan(0);
   });

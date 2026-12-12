@@ -51,27 +51,29 @@ const when = (v: FormDataEntryValue | null) => {
 export async function saveRateDraftAction(_p: State, form: FormData): Promise<State> {
   const actor = await admin();
   try {
-    const perCredit = money(form.get('pricePerCredit'));
+    // Priced per 100 credits, so currencies with fractional cents per credit (GBP 0.75p) are exact.
+    const per100 = money(form.get('pricePer100'));
     const presets = String(form.get('presets') ?? '')
       .split(/[\s,]+/)
       .map((x) => money(x))
       .filter((x) => Number.isFinite(x) && x > 0);
-    if (!Number.isFinite(perCredit) || perCredit <= 0)
-      return { ok: false, message: 'Enter the price of one credit.' };
-    if (presets.some((p) => p % perCredit !== 0))
+    if (!Number.isFinite(per100) || per100 <= 0)
+      return { ok: false, message: 'Enter the price of 100 credits.' };
+    const toCredits = (minor: number) => (minor * 100) / per100;
+    if (presets.some((p) => !Number.isInteger(toCredits(p))))
       return { ok: false, message: 'Each preset amount must buy a whole number of credits.' };
     const min = money(form.get('minimum'));
     const max = money(form.get('maximum'));
     const review = money(form.get('reviewAbove'));
     await createCreditRateDraft(db(), actor, {
       currency: String(form.get('currency')) as 'USD',
-      per100Minor: perCredit * 100,
-      minCredits: Math.ceil(min / perCredit),
-      maxCredits: Math.floor(max / perCredit),
-      packages: presets.map((p) => p / perCredit),
+      per100Minor: per100,
+      minCredits: Math.ceil(toCredits(min)),
+      maxCredits: Math.floor(toCredits(max)),
+      packages: presets.map(toCredits),
       allowCustom: form.get('allowCustom') === 'on',
       reviewAboveCredits:
-        Number.isFinite(review) && review > 0 ? Math.floor(review / perCredit) : null,
+        Number.isFinite(review) && review > 0 ? Math.floor(toCredits(review)) : null,
       note: String(form.get('note') ?? ''),
     });
     return done('Draft saved. Publish it to make it the price customers see.');

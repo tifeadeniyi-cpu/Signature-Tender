@@ -45,35 +45,79 @@ describe('card on file for teams', () => {
       last4: null,
     });
     await expect(
-      inviteMember(db, { userId: owner }, ws, { email: 'new.hire@example.test', roleId: editorRole }, {}, ON),
+      inviteMember(
+        db,
+        { userId: owner },
+        ws,
+        { email: 'new.hire@example.test', roleId: editorRole },
+        {},
+        ON,
+      ),
     ).rejects.toMatchObject({ code: 'conflict', message: CARD_REQUIRED_MESSAGE });
     // Without live payments the rule is off (nobody could add a card).
-    await inviteMember(db, { userId: owner }, ws, { email: 'early.hire@example.test', roleId: editorRole });
+    await inviteMember(db, { userId: owner }, ws, {
+      email: 'early.hire@example.test',
+      roleId: editorRole,
+    });
 
     // Only billing managers start the card setup.
-    await expect(beginCardSetup(db, { userId: manager }, ws)).rejects.toMatchObject({ code: 'forbidden' });
+    await expect(beginCardSetup(db, { userId: manager }, ws)).rejects.toMatchObject({
+      code: 'forbidden',
+    });
     expect(await beginCardSetup(db, { userId: owner }, ws)).toMatchObject({ customerId: null });
 
-    await owner_.db.insert(schema.billingAccounts).values({ workspaceId: ws, stripeCustomerId: `cus_card${Date.now()}` });
+    await owner_.db
+      .insert(schema.billingAccounts)
+      .values({ workspaceId: ws, stripeCustomerId: `cus_card${Date.now()}` });
     const [acct] = await owner_.db
       .select()
       .from(schema.billingAccounts)
       .where(sql`${schema.billingAccounts.workspaceId} = ${ws}`);
     // A card for some other Stripe customer is ignored.
     expect(
-      await recordCardOnFile(db, { workspaceId: ws, customerId: 'cus_someoneelse', paymentMethodId: 'pm_x', brand: 'visa', last4: '1111' }),
+      await recordCardOnFile(db, {
+        workspaceId: ws,
+        customerId: 'cus_someoneelse',
+        paymentMethodId: 'pm_x',
+        brand: 'visa',
+        last4: '1111',
+      }),
     ).toBe(false);
     expect(
-      await recordCardOnFile(db, { workspaceId: ws, customerId: acct!.stripeCustomerId!, paymentMethodId: 'pm_card1', brand: 'visa', last4: '4242' }),
+      await recordCardOnFile(db, {
+        workspaceId: ws,
+        customerId: acct!.stripeCustomerId!,
+        paymentMethodId: 'pm_card1',
+        brand: 'visa',
+        last4: '4242',
+      }),
     ).toBe(true);
     // Team managers see it too (so the Team page can explain), without billing access.
-    expect(await getCardOnFile(db, { userId: manager }, ws)).toMatchObject({ hasCard: true, brand: 'visa', last4: '4242' });
-    await inviteMember(db, { userId: owner }, ws, { email: 'new.hire@example.test', roleId: editorRole }, {}, ON);
+    expect(await getCardOnFile(db, { userId: manager }, ws)).toMatchObject({
+      hasCard: true,
+      brand: 'visa',
+      last4: '4242',
+    });
+    await inviteMember(
+      db,
+      { userId: owner },
+      ws,
+      { email: 'new.hire@example.test', roleId: editorRole },
+      {},
+      ON,
+    );
 
     // Removing the card in Stripe blocks new invitations again.
     expect(await clearCardOnFile(db, 'pm_card1')).toBe(true);
     await expect(
-      inviteMember(db, { userId: owner }, ws, { email: 'third.hire@example.test', roleId: editorRole }, {}, ON),
+      inviteMember(
+        db,
+        { userId: owner },
+        ws,
+        { email: 'third.hire@example.test', roleId: editorRole },
+        {},
+        ON,
+      ),
     ).rejects.toMatchObject({ code: 'conflict' });
   });
 

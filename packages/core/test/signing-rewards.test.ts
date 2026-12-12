@@ -165,6 +165,8 @@ beforeAll(async () => {
     insert into app_config (key, value, description)
     select 'pricing.approvals', jsonb_build_object('rewardsRateId', id), 'test'
     from credit_rate_versions where currency = 'USD' and status = 'published'
+      and coalesce(effective_at, published_at) <= now()
+    order by coalesce(effective_at, published_at) desc limit 1
     on conflict (key) do update set value = excluded.value`);
 });
 afterAll(async () => {
@@ -187,7 +189,7 @@ describe('sign-in signing rewards', () => {
         ],
         'me@x.test',
       ),
-    ).toEqual({ eligible: 2, requester: 2, perRecipient: 1 });
+    ).toEqual({ eligible: 2, requester: 200, perRecipient: 100 });
   });
 
   it('issues nothing at a credit rate whose reward economics are not approved', async () => {
@@ -230,20 +232,20 @@ describe('sign-in signing rewards', () => {
     const res = await sign(tokens[email(bob)]!, bob);
     expect(res.readyToFinalize).toBe(true);
     await finalizeRequest(db, storage, { token: tokens[email(bob)]! }, requestId);
-    // Requester: 1 per eligible signer (2). Alice: 1 into her workspace. Bob has no workspace yet.
-    expect(await promotional(ws)).toBe(2);
-    expect(await promotional(aliceWs)).toBe(1);
+    // Requester: 100 per eligible signer (2). Alice: 100 into her workspace. Bob has no workspace yet.
+    expect(await promotional(ws)).toBe(200);
+    expect(await promotional(aliceWs)).toBe(100);
     // A repeated completion event pays nothing more.
     expect(await fulfillSigningRewards(db, requestId)).toMatchObject({ issued: 0 });
-    expect(await promotional(ws)).toBe(2);
+    expect(await promotional(ws)).toBe(200);
     // Bob's reward waits for his workspace, then is paid once.
     const bobWs = (await createWorkspace(db, { userId: bob }, { name: 'Bob' })).id;
     expect((await retryPendingSigningRewards(db, bob)).issued).toBe(1);
     expect((await retryPendingSigningRewards(db, bob)).issued).toBe(0);
-    expect(await promotional(bobWs)).toBe(1);
+    expect(await promotional(bobWs)).toBe(100);
     // Balances are visible to the workspace, by pool.
     expect(await documentCreditBalances(db, { userId: sender }, ws)).toMatchObject({
-      promotional: 2,
+      promotional: 200,
       purchased: 0,
     });
     expect(await documentCreditBalances(db, { userId: alice }, ws)).toMatchObject({ total: 0 });
@@ -282,7 +284,7 @@ describe('sign-in signing rewards', () => {
       .where(sql`request_id = ${requestId}::uuid and beneficiary_role = 'recipient'`);
     const before = await promotional(aliceWs);
     await reverseSigningReward(db, ev!.id, 'Confirmed duplicate account');
-    expect(await promotional(aliceWs)).toBe(before - 1);
+    expect(await promotional(aliceWs)).toBe(before - 100);
     await expect(reverseSigningReward(db, ev!.id, 'again')).rejects.toMatchObject({
       code: 'conflict',
     });

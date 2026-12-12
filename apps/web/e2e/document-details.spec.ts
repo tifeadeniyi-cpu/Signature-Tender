@@ -17,13 +17,11 @@ async function upload(page: Page, title: string, pages = 3) {
   const d = await PDFDocument.create();
   for (let i = 0; i < pages; i++) d.addPage([612, 792]).drawText(`${title} page ${i + 1}`);
   await page.goto('/app/documents/new');
-  await page
-    .getByLabel('PDF file')
-    .setInputFiles({
-      name: `${title}.pdf`,
-      mimeType: 'application/pdf',
-      buffer: Buffer.from(await d.save()),
-    });
+  await page.getByLabel('PDF file').setInputFiles({
+    name: `${title}.pdf`,
+    mimeType: 'application/pdf',
+    buffer: Buffer.from(await d.save()),
+  });
   await page.getByLabel('Document type').selectOption('agreement');
   await page.getByRole('button', { name: 'Upload and continue' }).click();
   await expect(page).toHaveURL(/prepare\/(signers|document)/);

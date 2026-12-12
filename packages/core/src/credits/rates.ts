@@ -78,9 +78,9 @@ export function formatCreditAmount(minor: number, currency: string): string {
 
 /** "1 Credit = $1.00" (or "10 Credits = $0.10" for rates below one minor unit per credit). */
 export function rateHeadline(rate: Pick<CreditRate, 'per100Minor' | 'currency'>): string {
-  if (rate.per100Minor >= 100)
+  if (rate.per100Minor >= 10_000)
     return `1 Credit = ${formatMoney(priceForCredits(rate, 1), rate.currency)}`;
-  return `10 Credits = ${formatMoney(priceForCredits(rate, 10), rate.currency)}`;
+  return `100 Credits = ${formatMoney(priceForCredits(rate, 100), rate.currency)}`;
 }
 
 /** Why a quantity cannot be bought, or null when it can. */
@@ -149,7 +149,7 @@ export interface CreditSettings {
   purchasedCreditsExpire: boolean;
 }
 
-/** Fallback from the tool registry at 1 credit = $1.00; the published service prices override it. */
+/** Fallback from the tool registry at 100 credits = $1.00; the published service prices override it. */
 export const DEFAULT_CREDIT_SETTINGS: CreditSettings = {
   serviceCosts: [
     ...TOOLS.filter((t) => t.plannedCredits && t.workspace).map((t): ServiceCost => ({
@@ -163,20 +163,20 @@ export const DEFAULT_CREDIT_SETTINGS: CreditSettings = {
       service: 'self-sign',
       label: 'Sign for Yourself',
       category: 'signing',
-      credits: 2,
+      credits: 200,
       status: 'proposed',
     },
     {
       service: 'send-for-signature',
       label: 'Send for Signature',
       category: 'signing',
-      credits: 2,
+      credits: 200,
       status: 'proposed',
     },
   ],
-  // Approved 2026-12-12 at 1 credit = $1.00: monthly price / $1, rounded up (Starter $9.99 -> 10,
-  // Business $24.99 -> 25, Team $49.99 -> 50). Editable in Founder Admin.
-  planAllowances: { starter: 10, business: 25, team: 50 },
+  // Approved 2026-12-12 at 100 credits = $1.00: the monthly price in whole dollars, rounded up,
+  // x100 (Starter $9.99 -> 1,000, Business $24.99 -> 2,500, Team $49.99 -> 5,000). Editable.
+  planAllowances: { starter: 1000, business: 2500, team: 5000 },
   redemptionOrder: ['subscription', 'promotional', 'purchased'],
   purchasedCreditsExpire: false,
 };

@@ -31,16 +31,16 @@ export const SIGNING_REWARD_POLICY_KEY = 'rewards.signing_sign_in';
 export const signingRewardPolicySchema = z.object({
   enabled: z.boolean().default(true),
   /** Recorded on each reward so later policy changes never rewrite history. */
-  version: z.string().default('2026-12-rate-1usd'),
-  requesterCredits: z.number().int().min(0).max(1000).default(1),
-  recipientCredits: z.number().int().min(0).max(1000).default(1),
+  version: z.string().default('2026-12-100-per-usd'),
+  requesterCredits: z.number().int().min(0).max(100_000).default(100),
+  recipientCredits: z.number().int().min(0).max(100_000).default(100),
   eligibleRoles: z.array(z.string()).default(['signer', 'approver']),
   /** At most this many recipients per request earn rewards (and the requester for them). */
   maxRecipientsPerRequest: z.number().int().min(1).max(100).default(2),
   /** A recipient account earns at most this many rewards in 30 days. */
   maxRecipientRewardsPer30Days: z.number().int().min(1).max(1000).default(5),
   /** A requester earns at most this many credits in 30 days. */
-  maxRequesterCreditsPer30Days: z.number().int().min(1).max(100_000).default(20),
+  maxRequesterCreditsPer30Days: z.number().int().min(1).max(10_000_000).default(2000),
 });
 export type SigningRewardPolicy = z.infer<typeof signingRewardPolicySchema>;
 

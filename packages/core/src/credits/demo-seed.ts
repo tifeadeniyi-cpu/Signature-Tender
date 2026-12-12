@@ -7,8 +7,8 @@ import { schema, type Database } from '@st/db';
  * rows: payments, invoices, ledger entries, holds and allocations. People are fictional
  * (example.test addresses, "(demo)" names); Stripe ids are marked demo and never charged.
  * Idempotent: a second run changes nothing. Refuses to run outside staging and test.
- * Figures use the 1 credit = $1.00 rate and the published service prices. Plan credits are not
- * granted, because plan allowances wait for founder approval at that rate.
+ * Figures use the 100 credits = $1.00 rate and the published service prices. No plan credits are
+ * granted in the demo.
  */
 export async function seedBillingDemo(owner: Database, env: { APP_ENV?: string }) {
   if (env.APP_ENV !== 'staging' && env.APP_ENV !== 'test')
@@ -181,19 +181,19 @@ export async function seedBillingDemo(owner: Database, env: { APP_ENV?: string }
       at: day(9),
     });
     await pay(jordan.id, {
-      key: 'jordan_50',
+      key: 'jordan_5000',
       kind: 'document_credits',
-      description: '50 Document Credits',
-      credits: 50,
+      description: '5,000 Document Credits',
+      credits: 5000,
       amount: 5000,
       by: people[0]!.id,
       at: day(8),
     });
-    await use(jordan.id, 'jordan-1', people[0]!.id, 'send-for-signature', 2, day(7));
-    await use(jordan.id, 'jordan-2', people[0]!.id, 'merge', 1, day(6));
-    await use(jordan.id, 'jordan-3', people[0]!.id, 'compress', 1, day(4));
-    await use(jordan.id, 'jordan-4', people[0]!.id, 'send-for-signature', 2, day(2));
-    await use(jordan.id, 'jordan-5', people[0]!.id, 'ocr', 3, day(1));
+    await use(jordan.id, 'jordan-1', people[0]!.id, 'send-for-signature', 200, day(7));
+    await use(jordan.id, 'jordan-2', people[0]!.id, 'merge', 100, day(6));
+    await use(jordan.id, 'jordan-3', people[0]!.id, 'compress', 100, day(4));
+    await use(jordan.id, 'jordan-4', people[0]!.id, 'send-for-signature', 200, day(2));
+    await use(jordan.id, 'jordan-5', people[0]!.id, 'ocr', 300, day(1));
   }
 
   // Organization: Reed Consulting.
@@ -245,19 +245,19 @@ export async function seedBillingDemo(owner: Database, env: { APP_ENV?: string }
       at: day(10),
     });
     await pay(reed.id, {
-      key: 'reed_500',
+      key: 'reed_50000',
       kind: 'document_credits',
-      description: '500 Document Credits',
-      credits: 500,
+      description: '50,000 Document Credits',
+      credits: 50000,
       amount: 50000,
       by: admin,
       at: day(45),
     });
     await pay(reed.id, {
-      key: 'reed_100',
+      key: 'reed_10000',
       kind: 'document_credits',
-      description: '100 Document Credits',
-      credits: 100,
+      description: '10,000 Document Credits',
+      credits: 10000,
       amount: 10000,
       by: admin,
       at: day(5),
@@ -265,28 +265,28 @@ export async function seedBillingDemo(owner: Database, env: { APP_ENV?: string }
     // Last month: purchased credits.
     let n = 0;
     for (const [i, svc, c, d] of [
-      [2, 'send-for-signature', 2, 38],
-      [3, 'merge', 1, 36],
-      [2, 'compress', 1, 33],
-      [4, 'send-for-signature', 2, 31],
+      [2, 'send-for-signature', 200, 38],
+      [3, 'merge', 100, 36],
+      [2, 'compress', 100, 33],
+      [4, 'send-for-signature', 200, 31],
     ] as [number, string, number, number][])
       await use(reed.id, `reed-p${n++}`, people[i]!.id, svc, c, day(d), 'purchased');
     // This month.
     for (const [i, svc, c, d] of [
-      [2, 'send-for-signature', 2, 9],
-      [2, 'send-for-signature', 2, 8],
-      [3, 'merge', 1, 8],
-      [3, 'ocr', 3, 7],
-      [4, 'split', 1, 6],
-      [1, 'send-for-signature', 2, 5],
-      [2, 'compress', 1, 3],
-      [3, 'send-for-signature', 2, 2],
+      [2, 'send-for-signature', 200, 9],
+      [2, 'send-for-signature', 200, 8],
+      [3, 'merge', 100, 8],
+      [3, 'ocr', 300, 7],
+      [4, 'split', 100, 6],
+      [1, 'send-for-signature', 200, 5],
+      [2, 'compress', 100, 3],
+      [3, 'send-for-signature', 200, 2],
     ] as [number, string, number, number][])
       await use(reed.id, `reed-s${n++}`, people[i]!.id, svc, c, day(d), 'purchased');
     const alloc = [
-      [2, 'monthly', 120],
-      [3, 'monthly', 150],
-      [4, 'fixed', 50],
+      [2, 'monthly', 12000],
+      [3, 'monthly', 15000],
+      [4, 'fixed', 5000],
     ] as [number, 'monthly' | 'fixed', number][];
     for (const [i, type, limit] of alloc) {
       await owner.insert(schema.creditAllocations).values({

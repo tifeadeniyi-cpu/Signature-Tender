@@ -65,10 +65,10 @@ test.describe('redesigned homepage and pricing (staging flag)', () => {
       .getByRole('link', { name: 'Document Credits' })
       .click();
     await expect(page).toHaveURL(/#credits$/);
-    await page.getByRole('radio', { name: /^50 Credits/ }).click();
-    await expect(page.getByRole('button', { name: 'Buy 50' })).toBeDisabled();
+    await page.getByRole('radio', { name: /^5,000 Credits/ }).click();
+    await expect(page.getByRole('button', { name: 'Buy 5,000' })).toBeDisabled();
     await expect(
-      page.getByText('Selected: 50 credits for $50.00.', { exact: false }),
+      page.getByText('Selected: 5,000 credits for $50.00.', { exact: false }),
     ).toBeVisible();
     await expect(page.getByRole('button', { name: 'Choose Team' })).toBeDisabled();
     await expect(page.getByText(/Save \d+%|Best Value/i)).toHaveCount(0);

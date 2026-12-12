@@ -70,13 +70,13 @@ afterAll(async () => {
 
 describe('refund policy', () => {
   it('refunds only unused purchased credits, at the price paid, within 14 days', async () => {
-    const a = await buy(20);
-    await spend(5, 'rf-spend-1');
+    const a = await buy(2000);
+    await spend(500, 'rf-spend-1');
     const list = await listRefundableCreditPurchases(db, { userId: owner }, ws);
     const row = list.find((x) => x.paymentId === a.paymentId)!;
-    expect(row).toMatchObject({ refundableCredits: 15, refundableMinor: 1500 });
+    expect(row).toMatchObject({ refundableCredits: 1500, refundableMinor: 1500 });
     const r = await beginCreditRefund(db, { userId: owner }, ws, a.paymentId);
-    expect(r).toMatchObject({ credits: 15, amountMinor: 1500, currency: 'USD' });
+    expect(r).toMatchObject({ credits: 1500, amountMinor: 1500, currency: 'USD' });
     // The credits leave at once, so they cannot be spent while Stripe refunds.
     expect((await bal()).available.purchased).toBe(0);
     // Stripe's charge.refunded webhook for that amount takes nothing more.
@@ -88,16 +88,16 @@ describe('refund policy', () => {
   });
 
   it('gives the credits back when Stripe refuses the refund', async () => {
-    const b = await buy(10);
+    const b = await buy(1000);
     const r = await beginCreditRefund(db, { userId: owner }, ws, b.paymentId);
     expect((await bal()).available.purchased).toBe(0);
     await cancelCreditRefund(db, { ...r, workspaceId: ws });
     await cancelCreditRefund(db, { ...r, workspaceId: ws });
-    expect((await bal()).available.purchased).toBe(10);
+    expect((await bal()).available.purchased).toBe(1000);
   });
 
   it('a purchase older than 14 days is not refundable', async () => {
-    const c = await buy(5);
+    const c = await buy(500);
     await own.db.execute(
       sql`update payments set paid_at = now() - interval '15 days' where id = ${c.paymentId}::uuid`,
     );
@@ -108,32 +108,32 @@ describe('refund policy', () => {
 
   it('a chargeback takes back used credits as a balance owed, pauses spending, and a won dispute restores it', async () => {
     const before = (await bal()).ledger.purchased;
-    const d = await buy(10);
-    await spend(before + 8, 'rf-spend-2'); // all but 2 of everything purchased
+    const d = await buy(1000);
+    await spend(before + 800, 'rf-spend-2'); // all but 200 of everything purchased
     await applyReversal(db, { paymentIntentId: d.pi, kind: 'dispute', disputeId: 'dp_test_1' });
     let b = await bal();
-    expect(b.owed).toBe(8);
+    expect(b.owed).toBe(800);
     expect(b.totalAvailable).toBe(0);
-    await expect(spend(1, 'rf-paused')).rejects.toThrow(/paused/);
+    await expect(spend(100, 'rf-paused')).rejects.toThrow(/paused/);
     // A dispute won returns everything it took.
     await applyDisputeClosed(db, { paymentIntentId: d.pi, disputeId: 'dp_test_1', status: 'won' });
     await applyDisputeClosed(db, { paymentIntentId: d.pi, disputeId: 'dp_test_1', status: 'won' });
     b = await bal();
     expect(b.owed).toBe(0);
-    expect(b.available.purchased).toBe(2);
+    expect(b.available.purchased).toBe(200);
   });
 
   it('a lost dispute stays owed until a purchase pays it back', async () => {
-    const e = await buy(5);
-    await spend(7, 'rf-spend-3'); // 2 left + 5 new
+    const e = await buy(500);
+    await spend(700, 'rf-spend-3'); // 200 left + 500 new
     await applyReversal(db, { paymentIntentId: e.pi, kind: 'dispute', disputeId: 'dp_test_2' });
-    expect((await bal()).owed).toBe(5);
+    expect((await bal()).owed).toBe(500);
     await applyDisputeClosed(db, { paymentIntentId: e.pi, disputeId: 'dp_test_2', status: 'lost' });
-    expect((await bal()).owed).toBe(5);
-    await buy(10);
+    expect((await bal()).owed).toBe(500);
+    await buy(1000);
     const b = await bal();
     expect(b.owed).toBe(0);
-    expect(b.available.purchased).toBe(5);
+    expect(b.available.purchased).toBe(500);
   });
 });
 

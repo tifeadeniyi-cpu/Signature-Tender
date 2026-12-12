@@ -166,7 +166,9 @@ test('bad and own codes are refused with a clear message', async ({ page }) => {
   await page.getByLabel('Password').fill('correct-horse-battery-staple');
   await page.getByLabel('Referral Code (Optional)').fill('ZZZZ-ZZZZ');
   await page.getByRole('button', { name: 'Create account' }).click();
-  await expect(page.getByText('That referral code is not valid. Check it and try again.')).toBeVisible();
+  await expect(
+    page.getByText('That referral code is not valid. Check it and try again.'),
+  ).toBeVisible();
   // Clearing the code lets them sign up normally.
   await page.getByLabel('Referral Code (Optional)').fill('');
   await page.getByRole('button', { name: 'Create account' }).click();

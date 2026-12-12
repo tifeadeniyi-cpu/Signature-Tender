@@ -15,6 +15,7 @@ import {
   activeUsdRate,
   getCreditSettings,
   getPricingApprovals,
+  approvedForCurrentRate,
   PRICING_APPROVALS_KEY,
   publishedRates,
   quoteServiceCredits,
@@ -357,7 +358,7 @@ export async function allowanceProposal(db: Database, actor: ActorContext) {
     const per = usd ? creditPriceMinor(usd) : 100;
     return {
       rateId: usd?.id ?? null,
-      approvedForRate: Boolean(usd && approvals.allowancesRateId === usd.id),
+      approvedForRate: await approvedForCurrentRate(tx, 'allowances'),
       approvedAt: approvals.allowancesApprovedAt ?? null,
       plans: plans
         .filter((p) => (p.monthly ?? 0) > 0)
@@ -367,7 +368,8 @@ export async function allowanceProposal(db: Database, actor: ActorContext) {
           monthlyCents: p.monthly ?? 0,
           current: settings.planAllowances[p.code] ?? 0,
           currentValueCents: Math.round((settings.planAllowances[p.code] ?? 0) * per),
-          proposed: Math.ceil((p.monthly ?? 0) / per),
+          // Whole dollars of the monthly price, rounded up, in credits ($9.99 -> 1,000 at $0.01).
+          proposed: Math.ceil((p.monthly ?? 0) / 100) * Math.round(100 / per),
         })),
     };
   });
@@ -437,7 +439,7 @@ export async function signingRewardImpact(db: Database, actor: ActorContext) {
     return {
       policy,
       rateId: usd?.id ?? null,
-      approvedForRate: Boolean(usd && approvals.rewardsRateId === usd.id),
+      approvedForRate: await approvedForCurrentRate(tx, 'rewards'),
       approvedAt: approvals.rewardsApprovedAt ?? null,
       creditPriceMinor: per,
       sendCredits,

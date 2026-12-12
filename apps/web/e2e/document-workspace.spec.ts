@@ -17,7 +17,7 @@ const tool = (page: Page, name: RegExp) =>
 test('document workspace: upload once, chain tools, run, send for signature', async ({ page }) => {
   test.setTimeout(180_000);
   await signUpWithWorkspace(page, 'Amara Collins', 'Collins Legal');
-  await grantCredits('Collins Legal', 1000);
+  await grantCredits('Collins Legal', 100000);
 
   await page.goto('/app/tools');
   await page.getByRole('link', { name: /Open Document Workspace/ }).click();
@@ -61,7 +61,7 @@ test('document workspace: upload once, chain tools, run, send for signature', as
   await expect(page.getByRole('heading', { name: 'Workflow complete' })).toBeVisible({
     timeout: 60_000,
   });
-  await expect(page.getByText(/2 tools run · 2 credits charged/)).toBeVisible();
+  await expect(page.getByText(/2 tools run · 200 credits charged/)).toBeVisible();
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/04-complete.png`, fullPage: true });
 
   // Hand off to the normal signing wizard with a new unsigned document.

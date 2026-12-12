@@ -35,7 +35,7 @@ test('individual: rate, purchase confirmed by webhook, history; organization: al
   await expect(page.getByRole('heading', { name: 'Your Credit Balance' })).toBeVisible();
   await expect(page.getByTestId('credit-balance')).toContainText('0 Credits');
   await expect(page.getByRole('heading', { name: 'Credit Conversion Rate' })).toBeVisible();
-  await expect(page.getByText('1 Credit = $1.00').first()).toBeVisible();
+  await expect(page.getByText('100 Credits = $1.00').first()).toBeVisible();
   await expect(page.getByText('Pay Per Use').first()).toBeVisible();
   await expect(page.getByText('No credit usage recorded for this period.')).toBeVisible();
   await expect(page.getByText(/Most Popular|Save \d+%|Best Savings/)).toHaveCount(0);
@@ -43,12 +43,12 @@ test('individual: rate, purchase confirmed by webhook, history; organization: al
   // The $10 preset is selected first; a custom amount below $5 is refused; buy $50.
   const panel = page.getByRole('region', { name: 'Purchase Credits' });
   await page.waitForLoadState('networkidle');
-  await expect(panel.getByTestId('credits-to-receive')).toContainText('10');
+  await expect(panel.getByTestId('credits-to-receive')).toContainText('1,000');
   await panel.getByTestId('preset-custom').click();
   await panel.getByLabel('Custom purchase amount').fill('4');
   await expect(panel.getByText('Minimum credit purchase is $5.00 USD.')).toBeVisible();
   await expect(panel.getByRole('button', { name: /Continue to Secure Checkout/ })).toBeDisabled();
-  await panel.getByTestId('preset-50').click();
+  await panel.getByTestId('preset-5000').click();
   await expect(panel.getByTestId('total-due')).toContainText('$50.00');
   await panel.getByRole('button', { name: /Continue to Secure Checkout/ }).click();
   await expect(
@@ -59,15 +59,15 @@ test('individual: rate, purchase confirmed by webhook, history; organization: al
     timeout: 60_000,
   });
   await expect(page.getByText('New balance')).toBeVisible({ timeout: 60_000 });
-  await expect(page.getByText(/50 Document Credits have been added/)).toBeVisible();
+  await expect(page.getByText(/5,000 Document Credits have been added/)).toBeVisible();
 
   await page.goto('/app/billing');
-  await expect(page.getByTestId('credit-balance')).toContainText('50 Credits', {
+  await expect(page.getByTestId('credit-balance')).toContainText('5,000 Credits', {
     timeout: 60_000,
   });
   await page.getByRole('link', { name: 'Credit History' }).click();
   const row = page.getByRole('row', { name: /Credit Purchase/ });
-  await expect(row).toContainText('+50');
+  await expect(row).toContainText('+5,000');
   await expect(row).toContainText('$50.00');
   await expect(page.getByRole('row', { name: /Credit Purchase/ })).toHaveCount(1);
 
@@ -95,12 +95,12 @@ test('individual: rate, purchase confirmed by webhook, history; organization: al
   await page.getByRole('button', { name: 'Manage Allocation' }).first().click();
   const dlg = page.getByRole('dialog', { name: 'Manage Credit Allocation' });
   await dlg.getByLabel(/Allocation type for/).selectOption('fixed');
-  await dlg.getByLabel(/Credit limit for/).fill('20');
+  await dlg.getByLabel(/Credit limit for/).fill('2000');
   await dlg.getByRole('button', { name: 'Save' }).click();
-  await expect(dlg.getByText(/Allocation saved: 20 credits/)).toBeVisible({ timeout: 60_000 });
+  await expect(dlg.getByText(/Allocation saved: 2,000 credits/)).toBeVisible({ timeout: 60_000 });
   await page.keyboard.press('Escape');
   await page.goto('/app/billing');
-  await expect(page.getByTestId('credit-balance')).toContainText('50 Credits', {
+  await expect(page.getByTestId('credit-balance')).toContainText('5,000 Credits', {
     timeout: 60_000,
   });
   await page.getByRole('link', { name: 'Transactions' }).click();

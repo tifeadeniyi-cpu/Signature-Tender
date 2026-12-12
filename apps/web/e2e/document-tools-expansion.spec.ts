@@ -50,7 +50,7 @@ test('document tools expansion: tabs, favorites, credits, continue, redact and A
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Redact PDF' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Compress PDF' })).toHaveCount(0);
-  await expect(page.getByText('1 Credit = $1.00')).toBeVisible();
+  await expect(page.getByText('100 Credits = $1.00')).toBeVisible();
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/10-landing.png`, fullPage: true });
 
   // No credits: the run is refused and "Need More Credits?" keeps the session.
@@ -62,16 +62,16 @@ test('document tools expansion: tabs, favorites, credits, continue, redact and A
     buffer: await textPdf(['Business plan']),
   });
   await expect(page.getByText('plan.pdf')).toBeVisible();
-  await expect(page.getByTestId('tool-cost')).toContainText('Use 1 Document Credit');
+  await expect(page.getByTestId('tool-cost')).toContainText('Use 100 Document Credits');
   await page.getByRole('button', { name: /Add Watermark/ }).click();
   await expect(page.getByRole('heading', { name: 'Need More Credits?' })).toBeVisible();
   await page.keyboard.press('Escape');
 
   // With credits: charged once, only on success.
-  await grantCredits('Expand Studio', 300);
+  await grantCredits('Expand Studio', 30000);
   await page.reload();
   await page.waitForLoadState('networkidle');
-  await expect(page.getByTestId('tool-cost')).toContainText('Balance 300');
+  await expect(page.getByTestId('tool-cost')).toContainText('Balance 30,000');
   await page.getByRole('button', { name: /Add Watermark/ }).click();
   await expect(page.getByRole('heading', { name: 'Your result is ready' })).toBeVisible();
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/11-watermark.png`, fullPage: true });
@@ -80,7 +80,7 @@ test('document tools expansion: tabs, favorites, credits, continue, redact and A
   await page.getByRole('button', { name: /Page Numbers/ }).click();
   await expect(page).toHaveURL(/\/app\/tools\/page-numbers\?session=/, { timeout: 30_000 });
   await expect(page.getByText(/plan \(watermarked\)\.pdf/)).toBeVisible();
-  await expect(page.getByTestId('tool-cost')).toContainText('Balance 299');
+  await expect(page.getByTestId('tool-cost')).toContainText('Balance 29,900');
   await page.getByRole('button', { name: /Add Page Numbers/ }).click();
   await expect(page.getByRole('heading', { name: 'Your result is ready' })).toBeVisible();
 

@@ -144,7 +144,9 @@ const server = http.createServer(async (req, res) => {
         customer_details: s.customerEmail ? { email: s.customerEmail } : null,
         metadata: s.metadata,
       });
-      res.writeHead(303, { location: (s.success ?? s.returnUrl).replace('{CHECKOUT_SESSION_ID}', s.id) });
+      res.writeHead(303, {
+        location: (s.success ?? s.returnUrl).replace('{CHECKOUT_SESSION_ID}', s.id),
+      });
       return res.end();
     }
     json(res, 404, { error: { message: `stub has no route for ${req.method} ${url.pathname}` } });

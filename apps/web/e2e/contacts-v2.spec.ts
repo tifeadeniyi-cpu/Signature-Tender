@@ -102,13 +102,11 @@ test.describe('contacts module (staging flag)', () => {
     // Send Document: the upload continues to signers with the contact linked.
     await modal.getByRole('link', { name: 'Send Document' }).click();
     await expect(page).toHaveURL(/\/app\/documents\/new\?contact=/);
-    await page
-      .getByLabel('PDF file')
-      .setInputFiles({
-        name: 'Consulting Agreement.pdf',
-        mimeType: 'application/pdf',
-        buffer: await pdf(),
-      });
+    await page.getByLabel('PDF file').setInputFiles({
+      name: 'Consulting Agreement.pdf',
+      mimeType: 'application/pdf',
+      buffer: await pdf(),
+    });
     await page.getByLabel('Document type').selectOption('agreement');
     await page.getByRole('button', { name: 'Upload and continue' }).click();
     await expect(page).toHaveURL(/prepare\/signers\?contact=/, { timeout: 30_000 });

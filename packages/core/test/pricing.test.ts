@@ -123,14 +123,14 @@ afterAll(async () => {
   await own.close();
 });
 
-describe('wallet funding at 1 credit = $1', () => {
+describe('wallet funding at 100 credits = $1', () => {
   it('presets and custom amounts charge exactly and fund the wallet once', async () => {
     for (const [credits, cents] of [
-      [10, 1000],
-      [20, 2000],
-      [50, 5000],
-      [100, 10000],
-      [500, 50000],
+      [1000, 1000],
+      [2000, 2000],
+      [5000, 5000],
+      [10000, 10000],
+      [50000, 50000],
     ] as const) {
       const p = await beginCheckout(db, { userId: owner }, ws, {
         kind: 'document_credits',
@@ -141,10 +141,10 @@ describe('wallet funding at 1 credit = $1', () => {
     const before = await balance();
     const { plan, sid } = await buy({ amountMinor: 3500 });
     expect(plan.lineItem.amountCents).toBe(3500);
-    expect(await balance()).toBe(before + 35);
+    expect(await balance()).toBe(before + 3500);
     // A repeated webhook funds nothing more.
     await applyCheckoutCompleted(db, facts(sid, 3500));
-    expect(await balance()).toBe(before + 35);
+    expect(await balance()).toBe(before + 3500);
     // A failed payment funds nothing.
     const f = await beginCheckout(db, { userId: owner }, ws, {
       kind: 'document_credits',
@@ -153,7 +153,7 @@ describe('wallet funding at 1 credit = $1', () => {
     const fsid = `cs_test_prfail_${Date.now()}`;
     await attachCheckoutSession(db, { userId: owner }, f.paymentId, fsid);
     await applyCheckoutClosed(db, fsid, 'failed');
-    expect(await balance()).toBe(before + 35);
+    expect(await balance()).toBe(before + 3500);
   });
 });
 
@@ -163,26 +163,28 @@ describe('service quotes', () => {
       service: 'ocr',
       label: 'OCR & Scan',
       category: 'tools',
-      credits: 3,
+      credits: 300,
       unit: 'page',
       includedUnits: 20,
-      additionalCredits: 1,
+      additionalCredits: 100,
       blockUnits: 10,
       maxUnits: 500,
     });
-    expect(quoteService(ocr, { pages: 12 }).credits).toBe(3);
-    expect(quoteService(ocr, { pages: 21 }).credits).toBe(4);
-    expect(quoteService(ocr, { pages: 45 }).credits).toBe(6);
+    expect(quoteService(ocr, { pages: 12 }).credits).toBe(300);
+    expect(quoteService(ocr, { pages: 21 }).credits).toBe(400);
+    expect(quoteService(ocr, { pages: 45 }).credits).toBe(600);
     expect(quoteService(ocr, { pages: 501 }).overLimit).toMatch(/up to 500 pages/);
     expect(quoteService(ocr, { pages: 12 }).explanation).toBe(
-      '3 credits; includes 20 pages; 1 more per 10 pages',
+      '300 credits; includes 20 pages; 100 more per 10 pages',
     );
     const cheap = servicePriceSchema.parse({ ...ocr, credits: 0, minCredits: 0, unit: 'document' });
     // Never priced below the market minimum when chargeable…
-    expect(quoteService({ ...cheap, credits: 1 }, {}, { minCreditsForCharge: 2 }).credits).toBe(2);
+    expect(quoteService({ ...cheap, credits: 100 }, {}, { minCreditsForCharge: 200 }).credits).toBe(
+      200,
+    );
     // …and a list with a chargeable service below $1 cannot be published.
     expect(
-      priceListProblems([{ ...ocr, credits: 1, minCredits: 0 }], { USD: 200 }, 100)[0],
+      priceListProblems([{ ...ocr, credits: 100, minCredits: 0 }], { USD: 200 }, 1)[0],
     ).toMatch(/below the \$2.00 minimum/);
   });
 
@@ -190,31 +192,31 @@ describe('service quotes', () => {
     const pricing = await activeServicePricing(db);
     const credits = Object.fromEntries(pricing.prices.map((p) => [p.service, p.credits]));
     expect(credits).toMatchObject({
-      'create-pdf': 1,
-      merge: 1,
-      split: 1,
-      edit: 2,
-      compress: 1,
-      'convert-to-pdf': 1,
-      'convert-from-pdf': 2,
-      protect: 1,
-      watermark: 1,
-      redact: 1,
-      organize: 1,
-      'send-for-signature': 2,
-      'self-sign': 2,
-      ocr: 3,
-      'ai-translate': 1,
-      'ai-summarize': 1,
-      'ai-chat': 1,
+      'create-pdf': 100,
+      merge: 100,
+      split: 100,
+      edit: 200,
+      compress: 100,
+      'convert-to-pdf': 100,
+      'convert-from-pdf': 200,
+      protect: 100,
+      watermark: 100,
+      redact: 100,
+      organize: 100,
+      'send-for-signature': 200,
+      'self-sign': 200,
+      ocr: 300,
+      'ai-translate': 100,
+      'ai-summarize': 100,
+      'ai-chat': 100,
     });
-    expect((await quoteServiceCredits(db, 'ai-translate', { words: 900 })).credits).toBe(1);
-    expect((await quoteServiceCredits(db, 'ai-translate', { words: 2500 })).credits).toBe(3);
+    expect((await quoteServiceCredits(db, 'ai-translate', { words: 900 })).credits).toBe(100);
+    expect((await quoteServiceCredits(db, 'ai-translate', { words: 2500 })).credits).toBe(300);
     expect((await quoteServiceCredits(db, 'send-for-signature', { recipients: 2 })).credits).toBe(
-      2,
+      200,
     );
     expect((await quoteServiceCredits(db, 'send-for-signature', { recipients: 7 })).credits).toBe(
-      4,
+      400,
     );
   });
 
@@ -236,7 +238,7 @@ describe('service quotes', () => {
     const q = await quoteToolRun(db, { userId: owner }, s.id, {}, OPTS);
     expect(q.unit).toBe('word');
     expect(q.units).toBe(1500);
-    expect(q.credits).toBe(2);
+    expect(q.credits).toBe(200);
   });
 
   it('charges a tool run once, at the published price version', async () => {
@@ -266,15 +268,15 @@ describe('service quotes', () => {
     };
     const before = await balance();
     const r = await runTool(db, storage, { userId: owner }, s.id, params, {}, OPTS);
-    expect(r.creditsCharged).toBe(1);
+    expect(r.creditsCharged).toBe(100);
     const again = await runTool(db, storage, { userId: owner }, s.id, params, {}, OPTS);
     expect(again.replay).toBe(true);
-    expect(await balance()).toBe(before - 1);
+    expect(await balance()).toBe(before - 100);
   });
 });
 
 describe('Send for Signature with Document Credits', () => {
-  it('charges 2 credits only when no signing credit covers it; never twice', async () => {
+  it('charges 200 credits only when no signing credit covers it; never twice', async () => {
     const actor = { userId: owner };
     const { id } = await createDocumentFromUpload(
       db,
@@ -328,14 +330,14 @@ describe('Send for Signature with Document Credits', () => {
     });
     expect(res.status).toBe('awaiting_payment');
     const q = await quoteSendWithCredits(db, actor, res.requestId);
-    expect(q.quote.credits).toBe(2);
+    expect(q.quote.credits).toBe(200);
     const before = await balance();
     const sent = await payRequestWithDocumentCredits(db, actor, res.requestId, {
       liveSendingEnabled: true,
       creditsEnabled: true,
     });
-    expect(sent.credits).toBe(2);
-    expect(await balance()).toBe(before - 2);
+    expect(sent.credits).toBe(200);
+    expect(await balance()).toBe(before - 200);
     // Already sent: a second attempt neither sends nor charges again.
     await expect(
       payRequestWithDocumentCredits(db, actor, res.requestId, {
@@ -343,7 +345,7 @@ describe('Send for Signature with Document Credits', () => {
         creditsEnabled: true,
       }),
     ).rejects.toThrow();
-    expect(await balance()).toBe(before - 2);
+    expect(await balance()).toBe(before - 200);
   });
 });
 
@@ -351,7 +353,7 @@ describe('Founder Admin pricing', () => {
   it('drafts, previews, schedules and publishes service prices; history is kept', async () => {
     const draft = await createServicePriceDraft(db, { userId: admin });
     const prices = (draft.prices as { service: string; credits: number }[]).map((p) =>
-      p.service === 'compress' ? { ...p, credits: 3 } : p,
+      p.service === 'compress' ? { ...p, credits: 300 } : p,
     );
     await updateServicePriceDraft(db, { userId: admin }, draft.id, {
       prices,
@@ -360,12 +362,12 @@ describe('Founder Admin pricing', () => {
     });
     const preview = await previewServicePriceDraft(db, { userId: admin }, draft.id);
     expect(preview.changes).toEqual([
-      { service: 'compress', label: 'Compress PDF', field: 'credits', from: '1', to: '3' },
+      { service: 'compress', label: 'Compress PDF', field: 'credits', from: '100', to: '300' },
     ]);
     expect(preview.problems).toEqual([]);
     // Scheduled for tomorrow: today's prices are unchanged.
     await publishServicePrices(db, { userId: admin }, draft.id, new Date(Date.now() + 86_400_000));
-    expect((await quoteServiceCredits(db, 'compress', {})).credits).toBe(1);
+    expect((await quoteServiceCredits(db, 'compress', {})).credits).toBe(100);
     // Customers cannot edit prices.
     await expect(createServicePriceDraft(db, { userId: owner })).rejects.toThrow(/Founder Admin/);
     // A draft below the $1 minimum cannot be published.
@@ -373,7 +375,7 @@ describe('Founder Admin pricing', () => {
     await updateServicePriceDraft(db, { userId: admin }, d2.id, {
       prices: (d2.prices as { service: string }[]).map((p) =>
         p.service === 'merge'
-          ? { ...p, credits: 0, minCredits: 0, additionalCredits: 1, unit: 'page' }
+          ? { ...p, credits: 0, minCredits: 0, additionalCredits: 100, unit: 'page' }
           : p,
       ),
       minChargeMinor: { USD: 100 },
@@ -402,12 +404,12 @@ describe('Founder Admin pricing', () => {
       { userId: admin },
       {
         currency: 'USD',
-        per100Minor: 12000,
-        minCredits: 5,
-        maxCredits: 10000,
-        packages: [10, 20, 50, 100, 500],
+        per100Minor: 120,
+        minCredits: 500,
+        maxCredits: 100000,
+        packages: [1000, 2000, 5000, 10000, 50000],
         allowCustom: true,
-        reviewAboveCredits: 5000,
+        reviewAboveCredits: null,
         note: 'Future test rate',
       },
     );
@@ -415,24 +417,28 @@ describe('Founder Admin pricing', () => {
     const usd = (await withBillingSystem(db, (tx) => publishedRates(tx))).find(
       (r) => r.currency === 'USD',
     );
-    expect(usd?.per100Minor).toBe(10000);
+    expect(usd?.per100Minor).toBe(100);
     await own.db.execute(sql`delete from credit_rate_versions where note = 'Future test rate'`);
   });
 
   it('plan credits and signing rewards are approved at the active rate; approval can be withdrawn', async () => {
     const p = await allowanceProposal(db, { userId: admin });
     const starter = p.plans.find((x) => x.code === 'starter');
-    if (starter) expect(starter.proposed).toBe(10); // $9.99 -> 10 credits at $1
-    // The founder's 2026-12-12 decision (migration 0054 on real databases): 10 / 25 / 50 a month.
-    await approvePlanAllowances(db, { userId: admin }, { starter: 10, business: 25, team: 50 });
+    if (starter) expect(starter.proposed).toBe(1000); // $9.99 -> $10 -> 1,000 credits
+    // The founder's 2026-12-12 decision (migration 0055 on real databases): 1,000 / 2,500 / 5,000.
+    await approvePlanAllowances(
+      db,
+      { userId: admin },
+      { starter: 1000, business: 2500, team: 5000 },
+    );
     expect(await approvedForCurrentRate(db, 'allowances')).toBe(true);
     expect((await getCreditSettings(db)).planAllowances).toMatchObject({
-      starter: 10,
-      business: 25,
-      team: 50,
+      starter: 1000,
+      business: 2500,
+      team: 5000,
     });
     const impact = await signingRewardImpact(db, { userId: admin });
-    expect(impact.perSignerValueMinor).toBe(200); // 1 + 1 credits = $2
+    expect(impact.perSignerValueMinor).toBe(200); // 100 + 100 credits = $2
     expect(impact.sendValueMinor).toBe(200);
     // At most 2 rewarded signers: the requester never gets back more than the request cost.
     expect(
@@ -459,13 +465,13 @@ describe('Founder Admin pricing', () => {
     expect(mine.some((r) => r.kind === 'custom_credit_purchase' && r.amountMinor === 3500)).toBe(
       true,
     );
-    expect(mine.some((r) => r.kind === 'signing_charge' && r.credits === -2)).toBe(true);
+    expect(mine.some((r) => r.kind === 'signing_charge' && r.credits === -200)).toBe(true);
     expect(
       mine.some((r) => r.kind === 'tool_usage' && r.pricingVersion?.startsWith('services:')),
     ).toBe(true);
     const rec = reconcileLedger(mine);
     expect(rec.cash.find((c) => c.currency === 'USD')!.in).toBeGreaterThanOrEqual(3500);
-    expect(rec.creditsUsed).toBeGreaterThanOrEqual(3);
+    expect(rec.creditsUsed).toBeGreaterThanOrEqual(300);
     await expect(
       salesUsageLedger(db, { userId: owner }, { from: new Date(0), to: new Date() }),
     ).rejects.toThrow(/Founder Admin/);

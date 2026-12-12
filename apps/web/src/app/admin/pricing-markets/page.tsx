@@ -219,10 +219,10 @@ export default async function PricingMarketsPage({
                 <input type="hidden" name="currency" value={currency} />
                 <div className="grid gap-3 text-sm sm:grid-cols-3">
                   <label className="flex flex-col gap-1">
-                    Price of 1 credit ({currency})
+                    Price of 100 credits ({currency})
                     <input
-                      name="pricePerCredit"
-                      defaultValue={(creditPriceMinor(cur) / 100).toFixed(2)}
+                      name="pricePer100"
+                      defaultValue={(cur.per100Minor / 100).toFixed(2)}
                       className={input}
                       readOnly={tab === 'packages'}
                     />
@@ -334,7 +334,7 @@ export default async function PricingMarketsPage({
           />
           <p className="mb-3 text-sm">
             {tab === 'services'
-              ? `Credits per billable operation. 1 credit = ${formatCreditMoney(centsPerCredit)}; every chargeable service costs at least the minimum charge, once per operation.`
+              ? `Credits per billable operation. 100 credits = ${formatCreditMoney(Math.round(centsPerCredit * 100))}; every chargeable service costs at least the minimum charge, once per operation.`
               : 'Billing unit, included usage and the extra credits for each started block above it. Customers see the unit and the exact quote before running.'}
           </p>
           {!draft ? (
@@ -453,7 +453,7 @@ function Markets({
           <tr>
             <th className="py-2">Country</th>
             <th>Currency</th>
-            <th>1 credit</th>
+            <th>100 credits</th>
             <th>Presets</th>
             <th>Minimum purchase</th>
             <th>Minimum service charge</th>
@@ -466,11 +466,7 @@ function Markets({
               <tr key={country} className="border-t border-border">
                 <td className="py-2">{country}</td>
                 <td>{currency}</td>
-                <td>
-                  {r
-                    ? formatCreditMoney(Math.round(creditPriceMinor(r)), currency)
-                    : 'USD fallback'}
-                </td>
+                <td>{r ? formatCreditMoney(r.per100Minor, currency) : 'USD fallback'}</td>
                 <td>
                   {r
                     ? r.packages
@@ -487,7 +483,14 @@ function Markets({
                 </td>
                 <td>
                   {r
-                    ? `${Math.max(1, Math.ceil((minCharge.USD ?? 100) / creditPriceMinor(active.find((x) => x.currency === 'USD') ?? r)))} credit (${formatCreditMoney(Math.round(Math.max(1, Math.ceil((minCharge.USD ?? 100) / 100)) * creditPriceMinor(r)), currency)})`
+                    ? (() => {
+                        const usdRate = active.find((x) => x.currency === 'USD') ?? r;
+                        const n = Math.max(
+                          1,
+                          Math.ceil((minCharge.USD ?? 100) / creditPriceMinor(usdRate)),
+                        );
+                        return `${n.toLocaleString('en-US')} credits (${formatCreditMoney(Math.round(n * creditPriceMinor(r)), currency)})`;
+                      })()
                     : '—'}
                 </td>
               </tr>

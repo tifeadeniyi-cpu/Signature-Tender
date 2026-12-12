@@ -312,7 +312,7 @@ describe('sign for yourself wizard', () => {
       on conflict (key) do update set value = excluded.value`);
     const plan = await beginCheckout(db, { userId: me }, ws, {
       kind: 'document_credits',
-      credits: 50,
+      credits: 5000,
     });
     const sid = `cs_test_wizdc_${Date.now()}`;
     await attachCheckoutSession(db, { userId: me }, plan.paymentId, sid);
@@ -329,7 +329,7 @@ describe('sign for yourself wizard', () => {
     });
     const q = await selfSignQuote(db, { userId: me }, ws, { creditsEnabled: true });
     // The published service price version (Self-Sign = 2 credits) wins over the older setting.
-    expect(q.credits).toMatchObject({ cost: 2, available: 50, sufficient: true });
+    expect(q.credits).toMatchObject({ cost: 200, available: 5000, sufficient: true });
     expect(q.payPerUse.label).toBe('$0.99');
 
     const { id, revision } = await prepared();
@@ -351,7 +351,7 @@ describe('sign for yourself wizard', () => {
     );
     expect(res.status).toBe('completed');
     const b = await withBillingSystem(db, (tx) => docBalances(tx, ws));
-    expect(b.totalAvailable).toBe(48);
+    expect(b.totalAvailable).toBe(4800);
     expect(b.totalReserved).toBe(0);
   });
 });

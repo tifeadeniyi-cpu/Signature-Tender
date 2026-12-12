@@ -1,19 +1,32 @@
 import { test, expect } from '@playwright/test';
 
 test.describe('Product page', () => {
-  test('shows real prices and availability, and every CTA goes somewhere real', async ({ page, request }) => {
+  test('shows real prices and availability, and every CTA goes somewhere real', async ({
+    page,
+    request,
+  }) => {
     const res = await page.goto('/product');
     expect(res!.status()).toBe(200);
-    await expect(page).toHaveTitle('E-Signature Features: Templates, Workflows & API | Signature Tender');
+    await expect(page).toHaveTitle(
+      'E-Signature Features: Templates, Workflows & API | Signature Tender',
+    );
     await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', /\/product$/);
-    await expect(page.locator('meta[property="og:title"]')).toHaveAttribute('content', /Signature Tender/);
-    const ld = (await page.locator('script[type="application/ld+json"]').allTextContents()).map((t) => JSON.parse(t)).find((b) => b['@graph']?.some((n: { '@type': string }) => n['@type'] === 'FAQPage'));
+    await expect(page.locator('meta[property="og:title"]')).toHaveAttribute(
+      'content',
+      /Signature Tender/,
+    );
+    const ld = (await page.locator('script[type="application/ld+json"]').allTextContents())
+      .map((t) => JSON.parse(t))
+      .find((b) => b['@graph']?.some((n: { '@type': string }) => n['@type'] === 'FAQPage'));
     expect(ld['@graph'][0].offers.price).toBe('2.99');
     expect(ld['@graph'][1].mainEntity).toHaveLength(15);
 
     // Header: Product is the current page.
     const nav = page.getByRole('navigation', { name: 'Main' });
-    await expect(nav.getByRole('link', { name: 'Product' })).toHaveAttribute('aria-current', 'page');
+    await expect(nav.getByRole('link', { name: 'Product' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
     await expect(page.getByRole('heading', { level: 1 })).toContainText('Sign, Send & Manage');
 
     // Price comes from the price list; visitors start at sign-up that returns to upload.
@@ -25,18 +38,26 @@ test.describe('Product page', () => {
 
     // Integrations are labelled honestly.
     const integrations = page.locator('#integrations');
-    await expect(integrations.getByRole('listitem').filter({ hasText: 'Beam Artist' }).getByText('Available')).toBeVisible();
-    await expect(integrations.getByRole('listitem').filter({ hasText: 'Salesforce' }).getByText('Coming soon')).toBeVisible();
+    await expect(
+      integrations.getByRole('listitem').filter({ hasText: 'Beam Artist' }).getByText('Available'),
+    ).toBeVisible();
+    await expect(
+      integrations.getByRole('listitem').filter({ hasText: 'Salesforce' }).getByText('Coming soon'),
+    ).toBeVisible();
 
     // Every internal link on the page resolves.
-    const hrefs = await page.$$eval('a[href^="/"]', (as) => [...new Set(as.map((a) => a.getAttribute('href')!))]);
+    const hrefs = await page.$$eval('a[href^="/"]', (as) => [
+      ...new Set(as.map((a) => a.getAttribute('href')!)),
+    ]);
     for (const href of hrefs) {
       const path = href.split('#')[0]!;
       const r = await request.get(path, { maxRedirects: 0 });
       expect(r.status(), href).toBeLessThan(400);
     }
     // Anchors point at sections that exist.
-    const anchors = await page.$$eval('a[href*="#"]', (as) => as.map((a) => a.getAttribute('href')!));
+    const anchors = await page.$$eval('a[href*="#"]', (as) =>
+      as.map((a) => a.getAttribute('href')!),
+    );
     for (const a of anchors.filter((h) => h.startsWith('#') || h.startsWith('/product#'))) {
       await expect(page.locator(`#${a.split('#')[1]}`), a).toHaveCount(1);
     }
@@ -60,7 +81,13 @@ test.describe('Product page', () => {
     await expect(studio.getByText('(12°)')).toBeVisible();
     await studio.getByRole('radio', { name: 'Swash' }).check({ force: true });
     const events = await page.evaluate(() => window.stAnalytics?.map((e) => e.event) ?? []);
-    expect(events).toEqual(expect.arrayContaining(['product_page_viewed', 'signature_studio_demo_opened', 'signature_style_selected']));
+    expect(events).toEqual(
+      expect.arrayContaining([
+        'product_page_viewed',
+        'signature_studio_demo_opened',
+        'signature_style_selected',
+      ]),
+    );
     // The typed name never reaches analytics.
     expect(JSON.stringify(await page.evaluate(() => window.stAnalytics))).not.toContain('Casey');
 
@@ -68,7 +95,9 @@ test.describe('Product page', () => {
     const prep = page.locator('#prepare');
     await expect(prep.getByText('2 fields placed.')).toBeVisible();
     await prep.getByRole('radio', { name: 'Initials' }).check({ force: true });
-    await prep.getByRole('button', { name: /Place a Initials field for Sam Ortiz/ }).click({ position: { x: 120, y: 160 } });
+    await prep
+      .getByRole('button', { name: /Place a Initials field for Sam Ortiz/ })
+      .click({ position: { x: 120, y: 160 } });
     await expect(prep.getByText('3 fields placed.')).toBeVisible();
     await prep.getByRole('button', { name: 'Reset' }).click();
     await expect(prep.getByText('2 fields placed.')).toBeVisible();
@@ -78,7 +107,9 @@ test.describe('Product page', () => {
     await expect(q).toHaveAttribute('aria-expanded', 'false');
     await q.click();
     await expect(q).toHaveAttribute('aria-expanded', 'true');
-    await expect(page.getByText('Recipients sign from a personal link in their email.')).toBeVisible();
+    await expect(
+      page.getByText('Recipients sign from a personal link in their email.'),
+    ).toBeVisible();
     await q.click();
     await expect(q).toHaveAttribute('aria-expanded', 'false');
 
@@ -92,7 +123,10 @@ test.describe('Product page', () => {
     const menu = page.getByRole('dialog', { name: 'Menu' });
     await expect(menu.getByRole('link', { name: 'Get your documents' })).toBeVisible();
     await expect(menu.getByRole('link', { name: 'API documentation' })).toHaveCount(0);
-    await expect(menu.getByRole('link', { name: 'Product' })).toHaveAttribute('aria-current', 'page');
+    await expect(menu.getByRole('link', { name: 'Product' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
     await page.keyboard.press('Escape');
     await expect(menu).toBeHidden();
   });
