@@ -162,8 +162,8 @@ export async function DashboardV2({ ctx }: { ctx: AppContext }) {
       key: 'convert',
       label: 'Convert PDF',
       description: 'To and from PDF',
-      available: avail('word-to-pdf'),
-      tool: 'word-to-pdf',
+      available: avail('convert-to-pdf'),
+      tool: 'convert-to-pdf',
     },
     {
       key: 'compress',

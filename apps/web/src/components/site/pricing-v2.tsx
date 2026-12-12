@@ -36,7 +36,7 @@ const USAGE_ICONS: Record<string, LucideIcon> = {
   merge: Combine,
   split: Scissors,
   compress: Minimize2,
-  'word-to-pdf': Repeat,
+  'convert-to-pdf': Repeat,
   fill: FormInput,
   protect: Lock,
   ocr: ScanText,

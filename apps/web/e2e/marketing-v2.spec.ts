@@ -32,7 +32,7 @@ test.describe('redesigned homepage and pricing (staging flag)', () => {
       'href',
       '/app/tools/merge',
     );
-    await expect(page.getByRole('link', { name: /PDF Editing/ })).toHaveCount(0);
+    await expect(page.getByRole('link', { name: /Fill Forms/ })).toHaveCount(0);
     await expect(
       page.getByText('Example reviews for the staging preview. Not real customers.'),
     ).toBeVisible();
@@ -46,10 +46,10 @@ test.describe('redesigned homepage and pricing (staging flag)', () => {
     await expect(
       page.locator('#nav-tools').getByRole('link', { name: 'Compress PDF' }),
     ).toBeVisible();
-    await expect(page.locator('#nav-tools').getByText('Protect PDF')).toBeVisible();
-    await expect(page.locator('#nav-tools').getByRole('link', { name: 'Protect PDF' })).toHaveCount(
-      0,
-    );
+    await expect(page.locator('#nav-tools').getByText('Fill PDF Forms')).toBeVisible();
+    await expect(
+      page.locator('#nav-tools').getByRole('link', { name: 'Fill PDF Forms' }),
+    ).toHaveCount(0);
   });
 
   test('pricing: live pay-per-use price, proposed credits not purchasable, tabs', async ({

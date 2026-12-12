@@ -6,7 +6,7 @@ const GROUPS: { title: string; slugs: [string, string?][] }[] = [
   { title: 'Edit & Prepare', slugs: [['edit'], ['fill'], ['watermark'], ['organize']] },
   {
     title: 'Convert',
-    slugs: [['word-to-pdf'], ['pdf-to-word'], ['pdf-to-images'], ['images-to-pdf']],
+    slugs: [['create-pdf'], ['convert-to-pdf'], ['convert-from-pdf'], ['page-numbers']],
   },
   { title: 'Organize', slugs: [['merge'], ['split'], ['compress'], ['rotate']] },
   {
@@ -15,7 +15,7 @@ const GROUPS: { title: string; slugs: [string, string?][] }[] = [
       ['protect'],
       ['ocr', 'OCR & Scan'],
       ['redact', 'Redaction'],
-      ['ai-summary', 'AI Document Tools'],
+      ['ai-summarize', 'AI Document Tools'],
     ],
   },
 ];

@@ -106,7 +106,10 @@ describe('catalog', () => {
     const flags = { document_tools_enabled: true, pdf_organizer_enabled: true };
     expect(toolAvailable(findTool('merge')!, flags)).toBe(true);
     expect(toolAvailable(findTool('compress')!, flags)).toBe(false);
-    expect(toolAvailable(findTool('edit')!, { ...flags, pdf_editor_enabled: true })).toBe(false);
+    expect(toolAvailable(findTool('edit')!, flags)).toBe(false);
+    expect(toolAvailable(findTool('edit')!, { ...flags, pdf_editor_enabled: true })).toBe(true);
+    expect(toolAvailable(findTool('fill')!, { ...flags, pdf_editor_enabled: true })).toBe(false);
+    expect(toolAvailable(findTool('merge')!, flags, ['merge'])).toBe(false);
     expect(toolAvailable(findTool('merge')!, { pdf_organizer_enabled: true })).toBe(false);
   });
   it('search matches names and keywords', () => {
@@ -117,7 +120,7 @@ describe('catalog', () => {
   it('flags are on in test and the module refuses when off', async () => {
     const flags = await getToolFlags(db, 'test');
     expect(flags.document_tools_enabled).toBe(true);
-    expect(flags.pdf_editor_enabled).toBe(false);
+    expect(flags.pdf_editor_enabled).toBe(true);
     const prod = await getToolFlags(db, 'production');
     expect(Object.values(prod).some(Boolean)).toBe(false);
     expect(() => assertToolEnabled(prod)).toThrow(AppError);
@@ -264,7 +267,7 @@ describe('sessions', () => {
         { filename: 'y.pdf', bytes: await makePdf(1) },
         LIMITS,
       ),
-    ).rejects.toThrow(/one PDF/);
+    ).rejects.toThrow(/one file/);
     // A failed run is recorded without charging anything.
     const ops = await listToolActivity(db, actor, ws);
     expect(
@@ -416,7 +419,7 @@ describe('sessions', () => {
         { filename: 'evil.pdf', bytes: new TextEncoder().encode('<script>') },
         LIMITS,
       ),
-    ).rejects.toThrow(/Only PDF/);
+    ).rejects.toThrow(/accepts PDF/);
     await expect(
       addToolInput(
         db,

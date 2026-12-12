@@ -1,30 +1,35 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { Clock, FileText, Wallet, ArrowRight, Sparkles } from 'lucide-react';
+import { ArrowRight, Coins, Sparkles } from 'lucide-react';
 import {
-  getBillingOverview,
+  getCreditSettings,
+  getToolsAdmin,
+  getToolsCreditCard,
   hasPermission,
+  isFeatureEnabled,
   listActiveToolSessions,
-  listDocuments,
   listToolActivity,
+  listToolFavorites,
   purgeExpiredToolSessions,
+  quoteCredits,
   TOOLS,
-  TOOL_CATEGORIES,
   toolAvailable,
 } from '@st/core';
 import { PageHeader } from '@/components/ui/page-header';
 import { Card, CardHeader } from '@/components/ui/card';
-import { Alert, PermissionDenied } from '@/components/ui/feedback';
+import { PermissionDenied } from '@/components/ui/feedback';
 import { buttonClass } from '@/components/ui/button';
 import { requireWorkspace } from '@/lib/session';
 import { db } from '@/lib/db';
+import { env } from '@/lib/env';
 import { storage } from '@/lib/storage';
 import { toolFlags } from '@/lib/document-tools';
 import { ToolsGrid, type ToolCard } from './_components/tools-grid';
-import { ToolTabs } from './_components/tool-tabs';
+import { TABS } from './_components/tabs';
 import { activityLabel, toolHref, TOOL_NAMES } from './_components/labels';
 
 export const metadata = { title: 'Document Tools' };
+const currentTime = () => Date.now();
 export const dynamic = 'force-dynamic';
 
 export default async function DocumentToolsPage({
@@ -40,14 +45,17 @@ export default async function DocumentToolsPage({
   const actor = { userId: user.id };
   const ws = membership.workspace.id;
   const sp = await searchParams;
-  const tab = TOOL_CATEGORIES.some((c) => c.key === sp.tab) ? sp.tab! : 'all';
+  const tab = TABS.some((t) => t.key === sp.tab) ? sp.tab! : 'all';
 
   await purgeExpiredToolSessions(db(), storage(), actor, ws).catch(() => 0);
-  const [active, activity, docs, billing] = await Promise.all([
+  const [active, activity, favorites, admin, costs, creditsOn, card] = await Promise.all([
     listActiveToolSessions(db(), actor, ws, 4).catch(() => []),
-    listToolActivity(db(), actor, ws, 5).catch(() => []),
-    listDocuments(db(), actor, ws).catch(() => []),
-    getBillingOverview(db(), actor, ws).catch(() => null),
+    listToolActivity(db(), actor, ws, 100).catch(() => []),
+    listToolFavorites(db(), actor).catch(() => []),
+    getToolsAdmin(db()),
+    getCreditSettings(db()),
+    isFeatureEnabled(db(), 'universal_document_credits_enabled', env().APP_ENV),
+    getToolsCreditCard(db(), actor, ws),
   ]);
 
   const cards: ToolCard[] = TOOLS.map((t) => ({
@@ -57,40 +65,45 @@ export default async function DocumentToolsPage({
     category: t.category,
     keywords: t.keywords,
     featured: Boolean(t.featured),
-    available: toolAvailable(t, flags),
+    available: toolAvailable(t, flags, admin.disabled),
     href: t.href ?? (t.workspace ? toolHref(t.slug) : null),
-    plannedCredits: t.plannedCredits,
+    icon: t.icon,
+    iconColor: t.iconColor,
+    beta: Boolean(t.beta),
+    credits: t.workspace ? quoteCredits(t, 0, costs, admin) || null : null,
+    charged: creditsOn,
+    oneTimeCents: admin.oneTimeCents[t.slug] ?? null,
   }));
+
+  const since = currentTime() - 30 * 86400_000;
+  const recent = activity.filter((a) => a.createdAt.getTime() >= since);
+  const runs = recent.filter((a) => a.status === 'succeeded');
+  const creditsUsed = runs.reduce((n, a) => n + a.creditsCharged, 0);
+  const byTool = new Map<string, number>();
+  for (const a of runs) byTool.set(a.slug, (byTool.get(a.slug) ?? 0) + 1);
+  const top = [...byTool.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3);
   const latest = activity.find((a) => a.status === 'succeeded' && a.available && a.isLatest);
-  const recentDocs = docs.slice(0, 5);
-  const signingCredits = billing ? billing.balances : null;
 
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
         title="Document Tools"
-        description="Everything you need to prepare, edit, organize, and share your documents."
+        description="Create, convert, edit, organize and secure your documents."
       />
-      <ToolTabs active={tab} />
-      <Alert tone="info">
-        Staging preview. Tools marked Free cost nothing while Document Credits are being built. Your
-        signing credits are separate and are never used here.
-      </Alert>
 
       {latest ? (
         <Card className="flex flex-wrap items-center justify-between gap-4 border-gold/60 bg-ivory">
           <div className="flex items-start gap-3">
             <Sparkles className="mt-0.5 size-5 text-gold" aria-hidden />
             <div>
-              <p className="font-semibold text-heading">Your PDF is ready</p>
+              <p className="font-semibold text-heading">Your latest result is ready</p>
               <p className="text-sm">
-                {latest.title}: {activityLabel(latest.operation)}. Would you like to send it for
-                signature?
+                {latest.title}: {activityLabel(latest.operation)}.
               </p>
             </div>
           </div>
           <Link
-            href={`${toolHref(latest.tool)}?session=${latest.sessionId}`}
+            href={`${toolHref(latest.slug)}?session=${latest.sessionId}`}
             className={buttonClass('primary')}
           >
             Open result <ArrowRight className="size-4" aria-hidden />
@@ -98,107 +111,122 @@ export default async function DocumentToolsPage({
         </Card>
       ) : null}
 
-      <ToolsGrid tools={cards} category={tab} />
-
-      <div className="grid gap-6 lg:grid-cols-3">
-        <Card>
-          <CardHeader title="Continue working" />
-          {active.length === 0 ? (
-            <p className="text-sm">Nothing in progress. Open a tool to start.</p>
-          ) : (
-            <ul className="flex flex-col divide-y divide-border">
-              {active.map((s) => (
-                <li key={s.id} className="flex items-center justify-between gap-3 py-2">
-                  <div className="min-w-0">
-                    <p className="truncate font-medium text-heading">{s.title}</p>
-                    <p className="text-xs text-slate-500">
-                      {TOOL_NAMES[s.tool] ?? s.tool} · {s.inputs.length} file
-                      {s.inputs.length === 1 ? '' : 's'}
-                    </p>
-                  </div>
-                  <Link
-                    href={`${toolHref(s.tool)}?session=${s.id}`}
-                    className={buttonClass('secondary', 'sm')}
-                  >
-                    Continue
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Card>
-
-        <Card>
-          <CardHeader
-            title="Recent tool activity"
-            action={
-              <Link href="/app/tools/activity" className="text-sm font-semibold text-primary">
-                View all
-              </Link>
-            }
-          />
-          {activity.length === 0 ? (
-            <p className="text-sm">No processing yet.</p>
-          ) : (
-            <ul className="flex flex-col divide-y divide-border">
-              {activity.map((a) => (
-                <li key={a.operationId} className="flex items-start gap-3 py-2">
-                  <Clock className="mt-0.5 size-4 shrink-0 text-slate-400" aria-hidden />
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-medium text-heading">{a.title}</p>
-                    <p className="text-xs text-slate-500">
-                      {activityLabel(a.operation)} · {a.status === 'failed' ? 'Failed' : 'Done'} ·{' '}
-                      {a.createdAt.toLocaleString('en-US', {
-                        dateStyle: 'medium',
-                        timeStyle: 'short',
-                      })}
-                    </p>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Card>
+      <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_320px]">
+        <ToolsGrid tools={cards} initialTab={tab} initialFavorites={favorites} />
 
         <div className="flex flex-col gap-6">
-          <Card>
-            <CardHeader title="Available credits" />
+          <Card className="bg-primary text-white">
             <div className="flex items-start gap-3">
-              <Wallet className="mt-0.5 size-5 text-primary" aria-hidden />
-              <div className="text-sm">
-                <p>
-                  <span className="font-semibold text-heading">Document Credits:</span> not active
-                  yet. Organize and compress tools are free in this preview.
-                </p>
-                <p className="mt-2">
-                  <span className="font-semibold text-heading">Signing credits:</span>{' '}
-                  {signingCredits
-                    ? signingCredits.unlimited
-                      ? 'unlimited (complimentary workspace)'
-                      : `${signingCredits.available} available`
-                    : 'see Billing & Credits'}{' '}
-                  · used only for signing requests.
-                </p>
+              <Coins className="mt-0.5 size-5 text-gold" aria-hidden />
+              <div className="flex-1">
+                <p className="font-semibold">Document Credits</p>
+                {card.balance !== null ? (
+                  <p className="mt-1 font-display text-3xl">
+                    {card.balance.toLocaleString('en-US')}
+                  </p>
+                ) : null}
+                {card.headline ? (
+                  <p className="mt-1 text-sm text-white/80">{card.headline}</p>
+                ) : null}
+                {!creditsOn ? (
+                  <p className="mt-2 text-xs text-white/70">
+                    Tools are free in this preview. Credits are not charged yet.
+                  </p>
+                ) : null}
               </div>
             </div>
+            {card.canBuy ? (
+              <Link
+                href="/app/billing#buy-credits-title"
+                className="mt-4 inline-flex h-10 w-full items-center justify-center rounded-lg bg-gold text-sm font-semibold text-primary hover:opacity-90"
+              >
+                Buy Credits
+              </Link>
+            ) : null}
+            <p className="mt-3 text-xs text-white/70">
+              Signing credits are separate and are never used here.
+            </p>
           </Card>
+
           <Card>
-            <CardHeader title="Recent documents" />
-            {recentDocs.length === 0 ? (
-              <p className="text-sm">No documents yet.</p>
-            ) : (
-              <ul className="flex flex-col gap-2">
-                {recentDocs.map((d) => (
-                  <li key={d.id} className="flex items-center gap-2 text-sm">
-                    <FileText className="size-4 shrink-0 text-slate-400" aria-hidden />
-                    <Link href={`/app/documents/${d.id}`} className="truncate hover:underline">
-                      {d.title}
-                    </Link>
+            <CardHeader title="How it works" />
+            <ol className="flex flex-col gap-2 text-sm">
+              {[
+                'Choose a tool',
+                'Upload a file or pick one of your documents',
+                'Choose your settings and see the cost',
+                'Process, then download, save to Documents or continue with another tool',
+              ].map((s, i) => (
+                <li key={s} className="flex gap-2">
+                  <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-cream text-xs font-semibold text-heading">
+                    {i + 1}
+                  </span>
+                  {s}
+                </li>
+              ))}
+            </ol>
+            <p className="mt-3 text-xs text-slate-500">
+              Originals are never changed. Signed documents stay intact.
+            </p>
+          </Card>
+
+          <Card>
+            <CardHeader
+              title="Your usage"
+              action={
+                <Link href="/app/tools/activity" className="text-sm font-semibold text-primary">
+                  View all
+                </Link>
+              }
+            />
+            <dl className="grid grid-cols-2 gap-y-1 text-sm">
+              <dt>Runs (30 days)</dt>
+              <dd className="text-right font-semibold text-heading">{runs.length}</dd>
+              <dt>Credits used</dt>
+              <dd className="text-right font-semibold text-heading">
+                {creditsUsed.toLocaleString('en-US')}
+              </dd>
+            </dl>
+            {top.length ? (
+              <ul className="mt-3 flex flex-col gap-1 text-xs text-slate-600">
+                {top.map(([tool, n]) => (
+                  <li key={tool} className="flex justify-between">
+                    <span>
+                      {TOOLS.find((t) => t.slug === tool)?.name ?? TOOL_NAMES[tool] ?? tool}
+                    </span>
+                    <span>{n}</span>
                   </li>
                 ))}
               </ul>
-            )}
+            ) : null}
           </Card>
+
+          {active.length ? (
+            <Card>
+              <CardHeader title="Continue working" />
+              <ul className="flex flex-col divide-y divide-border">
+                {active.map((s) => {
+                  const slug = (s.draft as { slug?: string }).slug ?? s.tool;
+                  return (
+                    <li key={s.id} className="flex items-center justify-between gap-3 py-2">
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-medium text-heading">{s.title}</p>
+                        <p className="text-xs text-slate-500">
+                          {TOOLS.find((t) => t.slug === slug)?.name ?? s.tool}
+                        </p>
+                      </div>
+                      <Link
+                        href={`${toolHref(slug)}?session=${s.id}`}
+                        className={buttonClass('secondary', 'sm')}
+                      >
+                        Continue
+                      </Link>
+                    </li>
+                  );
+                })}
+              </ul>
+            </Card>
+          ) : null}
         </div>
       </div>
     </div>

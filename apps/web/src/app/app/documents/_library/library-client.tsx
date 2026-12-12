@@ -239,7 +239,7 @@ export function LibraryClient(props: {
     { icon: PenLine, label: 'Edit PDF', href: '/app/tools/edit', on: tools.edit },
     { icon: Combine, label: 'Merge PDF', href: '/app/tools/merge', on: tools.merge },
     { icon: Scissors, label: 'Split PDF', href: '/app/tools/split', on: tools.split },
-    { icon: Repeat, label: 'Convert PDF', href: '/app/tools/word-to-pdf', on: tools.convert },
+    { icon: Repeat, label: 'Convert PDF', href: '/app/tools/convert-to-pdf', on: tools.convert },
     { icon: Lock, label: 'Protect PDF', href: '/app/tools/protect', on: tools.protect },
     { icon: LayoutGrid, label: 'More Tools', href: '/app/tools', on: true },
   ];

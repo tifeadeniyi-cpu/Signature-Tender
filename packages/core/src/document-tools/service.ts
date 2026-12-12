@@ -10,12 +10,44 @@ import { AppError } from '../errors';
 import type { ObjectStorage } from '../storage';
 import { getMembership } from '../workspaces';
 import {
+  DEFAULT_TOOLS_ADMIN,
   DOCUMENT_TOOL_FLAGS,
+  TOOLS,
   WORKSPACE_TOOLS,
+  findTool,
   workspaceFlag,
+  type ToolDef,
   type ToolFlags,
+  type ToolsAdminSettings,
   type WorkspaceTool,
 } from './catalog';
+import { withBillingSystem } from '@st/db';
+import type { CreditSettings } from '../credits/rates';
+import {
+  billingAccess,
+  docBalances,
+  getCreditSettings,
+  redeemDocumentCredits,
+  releaseDocumentCredits,
+  reserveDocumentCredits,
+} from '../credits/service';
+import {
+  getProviderSettings,
+  guardProvider,
+  logProviderUsage,
+  providerMode,
+  type ProviderEnv,
+} from '../providers';
+import {
+  ENGINE_TOOLS,
+  engineSchemas,
+  providerFor,
+  runEngine,
+  type EngineTool,
+  type ProviderCall,
+} from './engine';
+import { IMAGE_KINDS, KIND_MIME, detectKind, type FileKind } from './convert';
+import { isEncrypted } from './protect';
 import { COMPRESSION_LEVELS, compressPdf } from './compress';
 import {
   composePages,
@@ -77,11 +109,16 @@ async function requireCreate(db: Database, actor: ActorContext, workspaceId: str
 export async function createToolSession(
   db: Database,
   actor: ActorContext,
-  input: { workspaceId: string; tool: string; title?: string },
+  input: { workspaceId: string; tool: string; title?: string; inputs?: ToolFileRef[] },
   limits: ToolLimits = DEFAULT_TOOL_LIMITS,
 ): Promise<ToolSession> {
-  if (!(WORKSPACE_TOOLS as readonly string[]).includes(input.tool))
-    throw new AppError('invalid', 'Unknown tool.');
+  // `tool` is a catalog slug (e.g. 'page-numbers') or, for older callers, a workspace name.
+  const def =
+    findTool(input.tool) ??
+    ((WORKSPACE_TOOLS as readonly string[]).includes(input.tool)
+      ? TOOLS.find((t) => t.workspace === input.tool)
+      : undefined);
+  if (!def?.workspace || !def.built) throw new AppError('invalid', 'Unknown tool.');
   await requireCreate(db, actor, input.workspaceId);
   const title = (input.title ?? '').trim().slice(0, 200) || 'Untitled';
   return withActor(db, actor, async (tx) => {
@@ -90,8 +127,10 @@ export async function createToolSession(
       .values({
         workspaceId: input.workspaceId,
         createdBy: actor.userId,
-        tool: input.tool,
+        tool: def.workspace!,
         title,
+        draft: { slug: def.slug },
+        ...(input.inputs ? { inputs: input.inputs } : {}),
         expiresAt: new Date(Date.now() + limits.retentionHours * 3600_000),
       })
       .returning();
@@ -130,7 +169,12 @@ function safeName(name: string) {
   return name.replace(/[\u0000-\u001f]/g, '').slice(0, 200) || 'document.pdf';
 }
 
-/** Adds a PDF to a session after validating it and the session's limits. */
+const IMAGE_MAX_BYTES = 25 * 1024 * 1024;
+
+/**
+ * Adds a file to a session after validating it (by its bytes, not its name) against what the
+ * tool accepts and the session's limits.
+ */
 export async function addToolInput(
   db: Database,
   storage: ObjectStorage,
@@ -140,31 +184,73 @@ export async function addToolInput(
   limits: ToolLimits & { maxBytes: number; maxPagesPerFile: number },
 ): Promise<ToolSession> {
   const session = await getToolSession(db, actor, sessionId);
-  const single = session.tool !== 'merge';
+  const def = sessionTool(session);
+  const single = !(def.multiple || session.tool === 'merge');
+  const maxFiles = def.aiAction === 'compare' ? 2 : limits.maxFiles;
   if (single && session.inputs.length >= 1)
-    throw new AppError('invalid', 'This tool works on one PDF. Remove the current file first.');
-  if (session.inputs.length >= limits.maxFiles)
-    throw new AppError('invalid', `Add at most ${limits.maxFiles} files.`);
-  const info = await inspectPdf(input.bytes, {
-    maxBytes: limits.maxBytes,
-    maxPages: limits.maxPagesPerFile,
-  });
+    throw new AppError('invalid', 'This tool works on one file. Remove the current file first.');
+  if (session.inputs.length >= maxFiles)
+    throw new AppError('invalid', `Add at most ${maxFiles} files.`);
+  if (input.bytes.byteLength === 0) throw new AppError('invalid', 'The file is empty.');
+  const kind = await detectKind(input.bytes, input.filename);
+  const accepts = def.accepts.length ? def.accepts : ['pdf'];
+  const group =
+    kind === 'pdf' ? 'pdf' : kind && IMAGE_KINDS.includes(kind) ? 'image' : kind ? 'office' : null;
+  // Create PDF also takes PDFs so they can be combined with images and Office files.
+  const allowed =
+    group && (accepts.includes(group as 'pdf') || (group === 'pdf' && session.tool === 'create'));
+  if (!allowed) {
+    const what = accepts
+      .map((a) =>
+        a === 'pdf' ? 'PDF' : a === 'image' ? 'JPG or PNG' : 'Word, Excel or PowerPoint',
+      )
+      .join(', ');
+    throw new AppError('invalid', `This tool accepts ${what} files.`);
+  }
+  let pageCount = 1;
+  let hash: string;
+  if (kind === 'pdf') {
+    if (session.tool === 'protect' && (await isEncrypted(input.bytes))) {
+      // Unlock takes a protected PDF, which cannot be inspected until the password is given.
+      if (input.bytes.byteLength > limits.maxBytes)
+        throw new AppError(
+          'invalid',
+          `The file is larger than ${Math.round(limits.maxBytes / 1048576)} MB.`,
+        );
+      pageCount = 0;
+      hash = sha256(input.bytes);
+    } else {
+      const info = await inspectPdf(input.bytes, {
+        maxBytes: limits.maxBytes,
+        maxPages: limits.maxPagesPerFile,
+      });
+      pageCount = info.pageCount;
+      hash = info.sha256;
+    }
+  } else {
+    const max = kind === 'png' || kind === 'jpeg' ? IMAGE_MAX_BYTES : limits.maxBytes;
+    if (input.bytes.byteLength > max)
+      throw new AppError('invalid', `The file is larger than ${Math.round(max / 1048576)} MB.`);
+    hash = sha256(input.bytes);
+  }
   const totalBytes = session.inputs.reduce((s, f) => s + f.sizeBytes, 0) + input.bytes.byteLength;
   if (totalBytes > limits.maxTotalMb * 1024 * 1024)
     throw new AppError('invalid', `All files together must be under ${limits.maxTotalMb} MB.`);
-  const totalPages = session.inputs.reduce((s, f) => s + f.pageCount, 0) + info.pageCount;
+  const totalPages = session.inputs.reduce((s, f) => s + f.pageCount, 0) + pageCount;
   if (totalPages > limits.maxPages)
     throw new AppError('invalid', `All files together must have at most ${limits.maxPages} pages.`);
   const id = crypto.randomUUID();
-  const key = `ws/${session.workspaceId}/tools/${session.id}/in/${id}.pdf`;
-  await storage.put(key, input.bytes, 'application/pdf');
+  const ext = kind === 'jpeg' ? 'jpg' : kind!;
+  const key = `ws/${session.workspaceId}/tools/${session.id}/in/${id}.${ext}`;
+  await storage.put(key, input.bytes, KIND_MIME[kind!]);
   const ref: ToolFileRef = {
     id,
     key,
     name: safeName(input.filename),
-    sha256: info.sha256,
+    sha256: hash,
     sizeBytes: input.bytes.byteLength,
-    pageCount: info.pageCount,
+    pageCount,
+    ...(kind !== 'pdf' ? { contentType: KIND_MIME[kind!] } : {}),
     ...(input.sourceDocumentId ? { sourceDocumentId: input.sourceDocumentId } : {}),
   };
   try {
@@ -177,14 +263,14 @@ export async function addToolInput(
         .for('update');
       const inputs = [...(cur?.inputs ?? []), ref];
       if (single && inputs.length > 1)
-        throw new AppError('conflict', 'This tool works on one PDF.');
+        throw new AppError('conflict', 'This tool works on one file.');
       const [row] = await tx
         .update(schema.documentToolSessions)
         .set({
           inputs,
           title:
             session.inputs.length === 0 && session.title === 'Untitled'
-              ? ref.name.replace(/\.pdf$/i, '').slice(0, 200) || 'Untitled'
+              ? baseName(ref.name).slice(0, 200) || 'Untitled'
               : session.title,
           sourceDocumentId: session.sourceDocumentId ?? input.sourceDocumentId ?? null,
           updatedAt: new Date(),
@@ -356,6 +442,7 @@ export const toolRunSchemas = {
     pages: z.array(pageSchema).min(1, 'The result would have no pages.').max(5000),
   }),
   compress: z.object({ level: z.enum(COMPRESSION_LEVELS) }),
+  ...engineSchemas,
 } satisfies Record<WorkspaceTool, z.ZodType>;
 
 export type ToolRunParams = {
@@ -372,12 +459,20 @@ export interface ToolRunResult {
     noGain: boolean;
     qualityWarning: string | null;
   };
+  /** The run was answered by a development mock provider (sample output, not charged). */
+  mock?: boolean;
+  /** AI tools: the answer to show on screen. */
+  text?: string;
+  /** Credits charged for this run (0 when free, mock or Pay Once). */
+  creditsCharged?: number;
+  /** A retry of a run that already succeeded; nothing was processed or charged again. */
+  replay?: boolean;
 }
 
 function baseName(title: string) {
   return (
     title
-      .replace(/\.pdf$/i, '')
+      .replace(/\.(pdf|docx?|xlsx?|pptx?|png|jpe?g)$/i, '')
       .replace(/[\\/:*?"<>|]/g, '_')
       .slice(0, 100) || 'document'
   );
@@ -389,27 +484,223 @@ export function estimateCostMicros(durationMs: number, bytes: number): number {
   return Math.round(durationMs * 0.0166 + (bytes / 1_000_000) * 20 + 5);
 }
 
+/** The catalog tool a session runs (several catalog tools share one processing workspace). */
+export function sessionTool(session: Pick<ToolSession, 'tool' | 'draft'>): ToolDef {
+  const slug = (session.draft as { slug?: string }).slug;
+  return (
+    (slug ? findTool(slug) : undefined) ??
+    TOOLS.find((t) => t.slug === session.tool) ??
+    TOOLS.find((t) => t.workspace === session.tool)!
+  );
+}
+
+export async function getToolsAdmin(db: Database): Promise<ToolsAdminSettings> {
+  const v = await getConfigValue<Partial<ToolsAdminSettings>>(db, 'document_tools.admin', {});
+  return {
+    disabled: Array.isArray(v.disabled) ? v.disabled.filter((x) => typeof x === 'string') : [],
+    oneTimeCents:
+      v.oneTimeCents && typeof v.oneTimeCents === 'object'
+        ? Object.fromEntries(
+            Object.entries(v.oneTimeCents).filter(([, c]) => Number.isInteger(c) && c >= 50),
+          )
+        : {},
+    pageSurcharge: { ...DEFAULT_TOOLS_ADMIN.pageSurcharge, ...(v.pageSurcharge ?? {}) },
+  };
+}
+
+/** Credits a run costs: the tool's service cost, plus a page surcharge for metered providers. */
+export function quoteCredits(
+  def: ToolDef,
+  pages: number,
+  costs: CreditSettings,
+  admin: ToolsAdminSettings,
+): number {
+  const base =
+    costs.serviceCosts.find((c) => c.service === def.slug)?.credits ?? def.plannedCredits ?? 0;
+  if (def.provider === 'built_in' || base === 0) return base;
+  const s = admin.pageSurcharge;
+  const extra = Math.max(0, pages - s.includedPages);
+  return base + (extra > 0 ? Math.ceil(extra / Math.max(1, s.blockPages)) * s.perBlock : 0);
+}
+
+export interface ToolQuote {
+  tool: string;
+  credits: number;
+  /** Credits are charged for this run (Document Credits are on and the output is real). */
+  charged: boolean;
+  /** USD cents for Pay Once, or null when it is not offered for this tool. */
+  oneTimeCents: number | null;
+  /** A paid Pay Once purchase is waiting to be used by this session. */
+  paidOnce: boolean;
+  balance: number | null;
+  canSpend: boolean;
+  provider: ToolDef['provider'];
+  /** External provider mode for this run: live, a labelled mock, or not available. */
+  providerMode: 'live' | 'mock' | 'unavailable' | null;
+  sendsToThirdParty: boolean;
+}
+
+export interface RunOptions {
+  env?: AppEnv;
+  providerEnv?: ProviderEnv;
+  fetch?: typeof fetch;
+}
+
+function providerEnvFor(opts: RunOptions): ProviderEnv {
+  return opts.providerEnv ?? { appEnv: opts.env ?? 'development' };
+}
+
+async function unusedPayOnce(db: Database, actor: ActorContext, sessionId: string) {
+  const [row] = await withActor(db, actor, (tx) =>
+    tx
+      .select({ id: schema.payments.id })
+      .from(schema.payments)
+      .where(
+        and(
+          eq(schema.payments.toolSessionId, sessionId),
+          eq(schema.payments.kind, 'tool_operation'),
+          eq(schema.payments.status, 'paid'),
+          sql`not exists (select 1 from document_tool_operations o where o.payment_id = ${schema.payments.id} and o.status = 'succeeded')`,
+        ),
+      )
+      .limit(1),
+  ).catch(() => [] as { id: string }[]);
+  return row?.id ?? null;
+}
+
+/** What running this session's tool will cost, shown before processing. */
+export async function quoteToolRun(
+  db: Database,
+  actor: ActorContext,
+  sessionId: string,
+  rawParams: unknown = {},
+  opts: RunOptions = {},
+): Promise<ToolQuote> {
+  const session = await getToolSession(db, actor, sessionId);
+  const def = sessionTool(session);
+  const [costs, admin] = await Promise.all([getCreditSettings(db), getToolsAdmin(db)]);
+  const pages = session.inputs.reduce((n, f) => n + f.pageCount, 0);
+  const credits = quoteCredits(def, pages, costs, admin);
+  const env = providerEnvFor(opts);
+  const tool = session.tool as WorkspaceTool;
+  const provider = (ENGINE_TOOLS as string[]).includes(tool)
+    ? providerFor(tool as EngineTool, session.inputs.map(refKind), rawParams)
+    : null;
+  const mode = provider ? providerMode(env, provider) : null;
+  const creditsOn = opts.env
+    ? await isFeatureEnabled(db, 'universal_document_credits_enabled', opts.env)
+    : false;
+  let balance: number | null = null;
+  let canSpend = false;
+  if (creditsOn) {
+    const r = await withActor(db, actor, async (tx) => {
+      const access = await billingAccess(tx, session.workspaceId);
+      return { access };
+    });
+    canSpend = r.access.spend;
+    if (r.access.view || canSpend) {
+      balance = await withBillingSystem(
+        db,
+        async (tx) => (await docBalances(tx, session.workspaceId)).totalAvailable,
+      );
+    }
+  }
+  return {
+    tool: def.slug,
+    credits,
+    charged: creditsOn && mode !== 'mock' && credits > 0,
+    oneTimeCents: admin.oneTimeCents[def.slug] ?? null,
+    paidOnce: Boolean(await unusedPayOnce(db, actor, session.id)),
+    balance,
+    canSpend,
+    provider: def.provider,
+    providerMode: mode,
+    sendsToThirdParty: mode === 'live',
+  };
+}
+
+const runBody = z.object({
+  params: z.unknown(),
+  payment: z.enum(['credits', 'pay_once']).optional(),
+  /** Client-generated per click; a retry with the same id never processes or charges twice. */
+  runId: z
+    .string()
+    .min(8)
+    .max(80)
+    .regex(/^[A-Za-z0-9_-]+$/)
+    .optional(),
+});
+
+function refKind(f: ToolFileRef): { kind: FileKind } {
+  const ct = f.contentType ?? 'application/pdf';
+  const kind = (Object.entries(KIND_MIME).find(([, m]) => m === ct)?.[0] ?? 'pdf') as FileKind;
+  return { kind };
+}
+
+const EXT: Record<string, string> = {
+  'application/pdf': 'pdf',
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'application/json': 'json',
+  'text/plain; charset=utf-8': 'txt',
+  'application/zip': 'zip',
+};
+const extFor = (ct: string) =>
+  EXT[ct] ?? Object.entries(KIND_MIME).find(([, m]) => m === ct)?.[0] ?? 'bin';
+
 /**
  * Runs the session's tool on its working files and stores the result. Originals are never
- * changed. Failed runs are recorded without document content and charge nothing.
+ * changed. Charging: credits are reserved before processing, redeemed only after a stored
+ * result, and released on any failure; a Pay Once purchase is used by one successful run.
+ * Failed runs are recorded without document content and charge nothing.
+ *
+ * `rawBody` is `{ params, payment?, runId? }`; a bare params object is accepted too.
  */
 export async function runTool(
   db: Database,
   storage: ObjectStorage,
   actor: ActorContext,
   sessionId: string,
-  rawParams: unknown,
+  rawBody: unknown,
   meta: Meta = {},
+  opts: RunOptions = {},
 ): Promise<ToolRunResult> {
   const session = await getToolSession(db, actor, sessionId);
   const tool = session.tool as WorkspaceTool;
+  const def = sessionTool(session);
+  const wrapped =
+    rawBody && typeof rawBody === 'object' && 'params' in (rawBody as object)
+      ? runBody.safeParse(rawBody)
+      : runBody.safeParse({ params: rawBody });
+  if (!wrapped.success) throw new AppError('invalid', 'Check the settings.');
+  const { payment, runId } = wrapped.data;
   const schemaFor = toolRunSchemas[tool];
   if (!schemaFor) throw new AppError('invalid', 'Unknown tool.');
-  const parsed = schemaFor.safeParse(rawParams);
+  const parsed = schemaFor.safeParse(wrapped.data.params ?? {});
   if (!parsed.success)
     throw new AppError('invalid', parsed.error.issues[0]?.message ?? 'Check the settings.');
   const params = parsed.data as ToolRunParams[typeof tool];
-  if (session.inputs.length === 0) throw new AppError('invalid', 'Add a PDF first.');
+  const needsInput = !(tool === 'ai' && def.aiAction === 'generate');
+  if (needsInput && session.inputs.length === 0) throw new AppError('invalid', 'Add a file first.');
+
+  // A retry of a run that already succeeded returns that result.
+  if (runId) {
+    const [prev] = await withActor(db, actor, (tx) =>
+      tx
+        .select()
+        .from(schema.documentToolOperations)
+        .where(
+          and(
+            eq(schema.documentToolOperations.sessionId, session.id),
+            eq(schema.documentToolOperations.status, 'succeeded'),
+            sql`${schema.documentToolOperations.params}->>'runId' = ${runId}`,
+          ),
+        )
+        .limit(1),
+    );
+    if (prev)
+      return { session, operation: prev, replay: true, creditsCharged: prev.creditsCharged };
+  }
 
   const started = Date.now();
   const operationId = crypto.randomUUID();
@@ -420,10 +711,61 @@ export async function runTool(
   let compression: ToolRunResult['compression'];
   let operation = tool as string;
   let safeParams: Record<string, unknown> = {};
+  let mock = false;
+  let aiText: string | undefined;
+  let calls: ProviderCall[] = [];
 
-  const put = async (bytes: Uint8Array, name: string, pageCount: number, n: number) => {
-    const key = `ws/${session.workspaceId}/tools/${session.id}/out/${operationId}/${n}.pdf`;
-    await storage.put(key, bytes, 'application/pdf');
+  // ----- Charging decision (before any processing) -----
+  const penv = providerEnvFor(opts);
+  const isEngine = (ENGINE_TOOLS as string[]).includes(tool);
+  const provider = isEngine
+    ? providerFor(tool as EngineTool, session.inputs.map(refKind), params)
+    : null;
+  const willMock = provider ? providerMode(penv, provider) === 'mock' : false;
+  const creditsOn = opts.env
+    ? await isFeatureEnabled(db, 'universal_document_credits_enabled', opts.env)
+    : false;
+  let chargeMethod: 'credits' | 'pay_once' | 'free' | 'none' = 'none';
+  let holdId: string | null = null;
+  let paymentId: string | null = null;
+  let quoted = 0;
+  if (willMock) chargeMethod = 'free';
+  else if (payment === 'pay_once') {
+    paymentId = await unusedPayOnce(db, actor, session.id);
+    if (!paymentId) throw new AppError('conflict', 'Pay Once has not been completed for this run.');
+    chargeMethod = 'pay_once';
+  } else if (creditsOn) {
+    const [costs, admin] = await Promise.all([getCreditSettings(db), getToolsAdmin(db)]);
+    quoted = quoteCredits(def, inputPages, costs, admin);
+    if (quoted > 0) {
+      const hold = await reserveDocumentCredits(db, actor, session.workspaceId, {
+        service: def.slug,
+        credits: quoted,
+        referenceType: 'tool_session',
+        referenceId: session.id,
+        idempotencyKey: `tool:${session.id}:${runId ?? operationId}`,
+      });
+      if (hold.status === 'consumed') {
+        // Same run id already charged (e.g. lost response): never charge twice.
+        throw new AppError(
+          'conflict',
+          'This run was already processed. Refresh to see the result.',
+        );
+      }
+      holdId = hold.holdId;
+      chargeMethod = 'credits';
+    }
+  }
+
+  const put = async (
+    bytes: Uint8Array,
+    name: string,
+    pageCount: number,
+    n: number,
+    contentType = 'application/pdf',
+  ) => {
+    const key = `ws/${session.workspaceId}/tools/${session.id}/out/${operationId}/${n}.${extFor(contentType)}`;
+    await storage.put(key, bytes, contentType);
     written.push(key);
     const ref: ToolFileRef = {
       id: crypto.randomUUID(),
@@ -432,11 +774,12 @@ export async function runTool(
       sha256: sha256(bytes),
       sizeBytes: bytes.byteLength,
       pageCount,
+      ...(contentType !== 'application/pdf' ? { contentType } : {}),
     };
     return ref;
   };
 
-  try {
+  const processLegacy = async (): Promise<ToolOutputRef> => {
     let output: ToolOutputRef;
     if (tool === 'merge') {
       const p = params as ToolRunParams['merge'];
@@ -537,8 +880,73 @@ export async function runTool(
       }
     }
 
+    return output!;
+  };
+
+  const processEngine = async (): Promise<ToolOutputRef> => {
+    const files = await Promise.all(
+      session.inputs.map(async (f) => ({
+        name: f.name,
+        kind: refKind(f).kind,
+        bytes: await readRef(storage, f),
+        pageCount: f.pageCount,
+      })),
+    );
+    const settings = await getProviderSettings(db);
+    const res = await runEngine(tool as EngineTool, def, files, params, {
+      env: penv,
+      settings,
+      fetch: opts.fetch,
+      guard: async (p, op) => {
+        await guardProvider(db, actor, p, settings, {
+          operation: op,
+          toolSlug: def.slug,
+          workspaceId: session.workspaceId,
+        });
+      },
+    }).finally(() => undefined);
+    calls = res.calls;
+    mock = res.mock;
+    aiText = res.text;
+    operation = res.operation;
+    safeParams = res.summary;
+    const refs: ToolFileRef[] = [];
+    for (let i = 0; i < res.files.length; i++) {
+      const f = res.files[i]!;
+      refs.push(await put(f.bytes, f.name, f.pageCount, i, f.contentType));
+    }
+    return { ...refs[0]!, operationId, ...(refs.length > 1 ? { parts: refs } : {}) };
+  };
+
+  const logCalls = async () => {
+    for (const c of calls)
+      await logProviderUsage(db, actor, {
+        provider: c.provider,
+        mode: c.mode,
+        operation: c.operation,
+        toolSlug: def.slug,
+        workspaceId: session.workspaceId,
+        status: c.status,
+        inputTokens: c.inputTokens ?? null,
+        outputTokens: c.outputTokens ?? null,
+        costMicros: c.costMicros,
+        durationMs: c.durationMs,
+        errorCode: c.errorCode ?? null,
+      }).catch(() => undefined);
+  };
+
+  try {
+    const output = isEngine ? await processEngine() : await processLegacy();
+    await logCalls();
+    // Charge only after the result is stored.
+    let creditsCharged = 0;
+    if (holdId) {
+      const r = await redeemDocumentCredits(db, holdId);
+      creditsCharged = r.credits;
+    }
     const durationMs = Date.now() - started;
-    const outBytes = (output!.parts ?? [output!]).reduce((s, f) => s + f.sizeBytes, 0);
+    const outBytes = (output.parts ?? [output]).reduce((s, f) => s + f.sizeBytes, 0);
+    const providerCost = calls.reduce((n, c) => n + c.costMicros, 0);
     const previous = session.output;
     const result = await withActor(db, actor, async (tx) => {
       const [op] = await tx
@@ -549,16 +957,24 @@ export async function runTool(
           workspaceId: session.workspaceId,
           createdBy: actor.userId,
           tool,
+          slug: def.slug,
           operation,
-          params: safeParams,
+          params: { ...safeParams, ...(runId ? { runId } : {}), ...(mock ? { mock: true } : {}) },
           status: 'succeeded',
           inputFiles: session.inputs.length,
           inputBytes,
           inputPages,
           outputBytes: outBytes,
-          outputPages: output!.pageCount,
-          outputFiles: output!.parts?.length ?? 1,
+          outputPages: output.pageCount,
+          outputFiles: output.parts?.length ?? 1,
           durationMs,
+          creditsQuoted: quoted,
+          creditsCharged,
+          chargeMethod,
+          holdId,
+          paymentId,
+          provider: calls[0]?.provider ?? 'built_in',
+          providerCostMicros: providerCost || null,
           costEstimateMicros: estimateCostMicros(durationMs, inputBytes + outBytes),
           completedAt: new Date(),
         })
@@ -566,8 +982,18 @@ export async function runTool(
       const [s] = await tx
         .update(schema.documentToolSessions)
         .set({
-          output: output!,
-          draft: { ...session.draft, lastRun: params as Record<string, unknown> },
+          output,
+          draft: {
+            ...session.draft,
+            // Passwords are never kept in the draft.
+            lastRun:
+              tool === 'protect'
+                ? { mode: (params as { mode: string }).mode }
+                : tool === 'ai'
+                  ? {}
+                  : (params as Record<string, unknown>),
+            ...(mock ? { mock: true } : { mock: false }),
+          },
           savedDocumentId: null,
           updatedAt: new Date(),
           lastSavedAt: new Date(),
@@ -580,7 +1006,15 @@ export async function runTool(
         action: 'document_tools.processed',
         targetType: 'document_tool_session',
         targetId: session.id,
-        metadata: { tool, operation, files: session.inputs.length, pages: output!.pageCount },
+        metadata: {
+          tool: def.slug,
+          operation,
+          files: session.inputs.length,
+          pages: output.pageCount,
+          charge: chargeMethod,
+          credits: creditsCharged,
+          ...(calls.length ? { provider: calls[0]!.provider, providerMode: calls[0]!.mode } : {}),
+        },
         ...meta,
       });
       return { session: s!, operation: op! };
@@ -590,12 +1024,20 @@ export async function runTool(
       for (const f of previous.parts ?? [previous])
         await storage.delete(f.key).catch(() => undefined);
     }
-    return { ...result, ...(compression ? { compression } : {}) };
+    return {
+      ...result,
+      ...(compression ? { compression } : {}),
+      mock,
+      creditsCharged,
+      ...(aiText !== undefined ? { text: aiText } : {}),
+    };
   } catch (err) {
     for (const k of written) await storage.delete(k).catch(() => undefined);
+    if (holdId) await releaseDocumentCredits(db, holdId).catch(() => undefined);
+    await logCalls();
     const known = err instanceof AppError;
     const errorRef = randomBytes(5).toString('hex');
-    if (!known) console.error(`Document tool failed (ref ${errorRef}, tool ${tool})`, err);
+    if (!known) console.error(`Document tool failed (ref ${errorRef}, tool ${def.slug})`, err);
     await withActor(db, actor, (tx) =>
       tx.insert(schema.documentToolOperations).values({
         id: operationId,
@@ -603,13 +1045,17 @@ export async function runTool(
         workspaceId: session.workspaceId,
         createdBy: actor.userId,
         tool,
+        slug: def.slug,
         operation,
-        params: {},
+        params: runId ? { runId } : {},
         status: 'failed',
         inputFiles: session.inputs.length,
         inputBytes,
         inputPages,
         durationMs: Date.now() - started,
+        creditsQuoted: quoted,
+        chargeMethod,
+        provider: calls[0]?.provider ?? 'built_in',
         errorCategory: known ? 'invalid_input' : 'processing_error',
         errorRef,
         completedAt: new Date(),
@@ -787,6 +1233,8 @@ export interface ToolActivityRow {
   operationId: string;
   sessionId: string;
   tool: string;
+  /** Catalog tool (for links); falls back to the workspace for older runs. */
+  slug: string;
   operation: string;
   status: string;
   title: string;
@@ -817,6 +1265,7 @@ export async function listToolActivity(
         operationId: o.id,
         sessionId: o.sessionId,
         tool: o.tool,
+        slug: o.slug,
         operation: o.operation,
         status: o.status,
         title: s.title,
@@ -841,6 +1290,7 @@ export async function listToolActivity(
     operationId: r.operationId,
     sessionId: r.sessionId,
     tool: r.tool,
+    slug: r.slug ?? TOOLS.find((t) => t.workspace === r.tool)?.slug ?? r.tool,
     operation: r.operation,
     status: r.status,
     title: r.title,
@@ -890,4 +1340,173 @@ export async function hasUsedDocumentTool(db: Database, actor: ActorContext, wor
       ),
   );
   return (row?.n ?? 0) > 0;
+}
+
+// ---------- Favorites ----------
+
+/** This person's starred tools (per person, never per organization). */
+export async function listToolFavorites(db: Database, actor: ActorContext): Promise<string[]> {
+  const rows = await withActor(db, actor, (tx) =>
+    tx
+      .select({ slug: schema.toolFavorites.toolSlug })
+      .from(schema.toolFavorites)
+      .where(eq(schema.toolFavorites.userId, actor.userId))
+      .orderBy(schema.toolFavorites.createdAt),
+  );
+  return rows.map((r) => r.slug).filter((s) => findTool(s));
+}
+
+export async function setToolFavorite(
+  db: Database,
+  actor: ActorContext,
+  slug: string,
+  favorite: boolean,
+): Promise<string[]> {
+  if (!findTool(slug)) throw new AppError('not_found', 'Unknown tool.');
+  await withActor(db, actor, async (tx) => {
+    if (favorite)
+      await tx
+        .insert(schema.toolFavorites)
+        .values({ userId: actor.userId, toolSlug: slug })
+        .onConflictDoNothing();
+    else
+      await tx
+        .delete(schema.toolFavorites)
+        .where(
+          and(
+            eq(schema.toolFavorites.userId, actor.userId),
+            eq(schema.toolFavorites.toolSlug, slug),
+          ),
+        );
+  });
+  return listToolFavorites(db, actor);
+}
+
+// ---------- Continue with another tool ----------
+
+/**
+ * Starts another tool on this session's result without uploading again. The result is copied
+ * into the new session's working files (the earlier session keeps its own).
+ */
+export async function continueWithTool(
+  db: Database,
+  storage: ObjectStorage,
+  actor: ActorContext,
+  sessionId: string,
+  input: { tool: string; part?: number },
+  limits: ToolLimits & { maxBytes: number; maxPagesPerFile: number } = {
+    ...DEFAULT_TOOL_LIMITS,
+    maxBytes: 50 * 1024 * 1024,
+    maxPagesPerFile: 500,
+  },
+): Promise<ToolSession> {
+  const session = await getToolSession(db, actor, sessionId);
+  const out = session.output;
+  if (!out) throw new AppError('invalid', 'Run the tool first.');
+  const ref = input.part !== undefined ? out.parts?.[input.part] : out;
+  if (!ref) throw new AppError('not_found', 'File not found');
+  const bytes = await readRef(storage, ref);
+  const next = await createToolSession(
+    db,
+    actor,
+    { workspaceId: session.workspaceId, tool: input.tool, title: session.title },
+    limits,
+  );
+  try {
+    const added = await addToolInput(
+      db,
+      storage,
+      actor,
+      next.id,
+      {
+        filename: ref.name,
+        bytes,
+        ...(session.sourceDocumentId ? { sourceDocumentId: session.sourceDocumentId } : {}),
+      },
+      limits,
+    );
+    return await withActor(db, actor, async (tx) => {
+      const [r] = await tx
+        .update(schema.documentToolSessions)
+        .set({ draft: { ...added.draft, continuedFrom: session.id } })
+        .where(eq(schema.documentToolSessions.id, added.id))
+        .returning();
+      return r!;
+    });
+  } catch (err) {
+    await deleteToolSession(db, storage, actor, next.id).catch(() => undefined);
+    throw err;
+  }
+}
+
+// ---------- Founder Admin ----------
+
+export async function saveToolsAdmin(db: Database, actor: ActorContext, raw: unknown) {
+  const v = z
+    .object({
+      disabled: z.array(z.string().max(64)).max(200),
+      oneTimeCents: z.record(z.string().max(64), z.number().int().min(50).max(100_000)),
+      pageSurcharge: z.object({
+        includedPages: z.number().int().min(0).max(10_000),
+        perBlock: z.number().int().min(0).max(10_000),
+        blockPages: z.number().int().min(1).max(10_000),
+      }),
+    })
+    .safeParse(raw);
+  if (!v.success)
+    throw new AppError('invalid', v.error.issues[0]?.message ?? 'Check the settings.');
+  const unknown = [...v.data.disabled, ...Object.keys(v.data.oneTimeCents)].find(
+    (s) => !findTool(s),
+  );
+  if (unknown) throw new AppError('invalid', `Unknown tool: ${unknown}`);
+  await withActor(db, actor, (tx) =>
+    tx.execute(
+      sql`select st_tools_save_settings('document_tools.admin', ${JSON.stringify(v.data)}::jsonb)`,
+    ),
+  );
+}
+
+export async function getDocumentToolsReport(db: Database, actor: ActorContext, days = 30) {
+  const [row] = (await withActor(db, actor, (tx) =>
+    tx.execute(sql`select st_document_tools_report(${Math.max(1, Math.min(365, days))}) as r`),
+  )) as unknown as { r: DocumentToolsReport }[];
+  return row!.r;
+}
+
+export interface DocumentToolsReport {
+  by_tool: {
+    tool: string;
+    operations: number;
+    succeeded: number;
+    failed: number;
+    avg_ms: number;
+    credits: number;
+    cost_micros: number;
+    pay_once_cents: number;
+    workspaces: number;
+  }[];
+  by_country: { country: string; operations: number }[];
+  by_account_type: { account_type: string; operations: number }[];
+}
+
+/** Document Credits summary for the Document Tools page (balance only for people who may see it). */
+export async function getToolsCreditCard(db: Database, actor: ActorContext, workspaceId: string) {
+  const { publicUsdRate } = await import('../credits/service');
+  const { rateHeadline } = await import('../credits/rates');
+  const access = await withActor(db, actor, (tx) => billingAccess(tx, workspaceId)).catch(
+    () => null,
+  );
+  const balance =
+    access && (access.view || access.spend)
+      ? await withBillingSystem(
+          db,
+          async (tx) => (await docBalances(tx, workspaceId)).totalAvailable,
+        )
+      : null;
+  const rate = await publicUsdRate(db).catch(() => null);
+  return {
+    balance,
+    canBuy: Boolean(access?.manage),
+    headline: rate ? rateHeadline(rate) : null,
+  };
 }

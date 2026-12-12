@@ -28,9 +28,19 @@ import { Alert, Badge } from '@/components/ui/feedback';
 import { PdfPages } from '@/components/documents/pdf-pages';
 import { cn } from '@/lib/cn';
 import { PageThumb, usePdf } from './pdf-thumbs';
+import {
+  NeedCredits,
+  NeedCreditsError,
+  ToolCost,
+  newRunId,
+  postRun,
+  useToolQuote,
+  type Payment,
+} from './tool-billing';
+import { NextTools } from './next-tools';
 
-type Tool = 'merge' | 'split' | 'organize' | 'compress';
-type Mode = 'reorder' | 'rotate' | 'delete' | 'extract' | undefined;
+export type Tool = 'merge' | 'split' | 'organize' | 'compress';
+type Mode = 'reorder' | 'rotate' | 'delete' | 'extract' | 'page_numbers' | undefined;
 type Rot = 0 | 90 | 180 | 270;
 interface PageItem {
   page: number;
@@ -149,6 +159,14 @@ export function ToolWorkspace({
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [lastClicked, setLastClicked] = useState<number | null>(null);
   const started = useRef(false);
+  const [paymentChoice, setPayment] = useState<Payment | null>(null);
+  const [needCredits, setNeedCredits] = useState(false);
+  const { quote, refresh: refreshQuote } = useToolQuote(
+    session?.id ?? null,
+    `${session?.inputs.length ?? 0}:${session?.output?.operationId ?? ''}`,
+  );
+  const payment: Payment =
+    paymentChoice ?? (quote && !quote.charged && quote.oneTimeCents ? 'pay_once' : 'credits');
 
   const first = session?.inputs[0] ?? null;
   const thumbSrc =
@@ -407,18 +425,19 @@ export function ToolWorkspace({
     setNotice(null);
     setBusy('Processing…');
     try {
-      const res = await json<{ session: ToolSessionView; compression: Compression | null }>(
-        await fetch(`/api/tools/sessions/${session.id}/run`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify(runParams(extractOnly)),
-        }),
+      const res = await postRun<{ session: ToolSessionView; compression: Compression | null }>(
+        session.id,
+        runParams(extractOnly),
+        payment,
+        newRunId(),
       );
       setSession(res.session);
       setCompression(res.compression);
       setView('result');
+      refreshQuote();
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Processing failed.');
+      if (e instanceof NeedCreditsError) setNeedCredits(true);
+      else setError(e instanceof Error ? e.message : 'Processing failed.');
     } finally {
       setBusy(null);
     }
@@ -565,6 +584,15 @@ export function ToolWorkspace({
         </Alert>
       ) : null}
 
+      {session ? (
+        <NeedCredits
+          open={needCredits}
+          onClose={() => setNeedCredits(false)}
+          quote={quote}
+          sessionId={session.id}
+          slug={slug}
+        />
+      ) : null}
       {view === 'result' && output && session ? (
         <ResultView
           session={session}
@@ -750,6 +778,7 @@ export function ToolWorkspace({
 
             {hasFiles ? (
               <div className="flex flex-col gap-2 border-t border-border pt-4">
+                <ToolCost quote={quote} payment={payment} onPayment={setPayment} />
                 <Button
                   onClick={() => run(false)}
                   disabled={!canRun}
@@ -1151,6 +1180,7 @@ function ResultView({
             signing credits.
           </p>
         </div>
+        <NextTools sessionId={session.id} current={session.slug} part={parts ? part : undefined} />
       </aside>
     </div>
   );

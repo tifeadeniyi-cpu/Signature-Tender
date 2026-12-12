@@ -180,7 +180,7 @@ export async function LibraryV2({ ctx, sp }: { ctx: AppContext; sp: Params }) {
         edit: avail('edit'),
         merge: avail('merge'),
         split: avail('split'),
-        convert: avail('word-to-pdf'),
+        convert: avail('convert-to-pdf'),
         protect: avail('protect'),
         organize: avail('organize'),
         compress: avail('compress'),

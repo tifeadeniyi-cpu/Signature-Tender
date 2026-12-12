@@ -75,9 +75,33 @@ const schema = z.object({
   GOOGLE_CLOUD_PROJECT_NUMBER: z.string().regex(/^\d+$/).optional(),
   HUBSPOT_CLIENT_ID: z.string().optional(),
   HUBSPOT_CLIENT_SECRET: z.string().optional(),
+  // Document Tools providers (server-side only; never sent to the browser). Leave empty to use the
+  // labelled mock in development/staging; production then shows those tools as unavailable.
+  // Adobe PDF Services (Office conversions, PDF to Word/Excel/PowerPoint, OCR).
+  PDF_SERVICES_CLIENT_ID: z.string().optional(),
+  PDF_SERVICES_CLIENT_SECRET: z.string().optional(),
+  // OpenAI (AI document tools). Model is configurable; default gpt-5.4-mini.
+  OPENAI_API_KEY: z.string().optional(),
+  OPENAI_MODEL: z.string().optional().default('gpt-5.4-mini'),
 });
 
 let cached: z.infer<typeof schema> | undefined;
+
+/**
+ * Provider credentials for Document Tools. Each environment uses only its own variables: staging
+ * never falls back to production credentials (there is no fallback at all).
+ */
+export function providerEnv() {
+  const e = env();
+  return {
+    appEnv: e.APP_ENV,
+    adobe:
+      e.PDF_SERVICES_CLIENT_ID && e.PDF_SERVICES_CLIENT_SECRET
+        ? { clientId: e.PDF_SERVICES_CLIENT_ID, clientSecret: e.PDF_SERVICES_CLIENT_SECRET }
+        : null,
+    openai: e.OPENAI_API_KEY ? { apiKey: e.OPENAI_API_KEY, model: e.OPENAI_MODEL } : null,
+  };
+}
 export function env() {
   cached ??= schema.parse(process.env);
   return cached;

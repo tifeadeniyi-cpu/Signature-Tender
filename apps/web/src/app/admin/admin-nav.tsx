@@ -20,6 +20,7 @@ import {
   ChartColumn,
   LayoutTemplate,
   Coins,
+  Wrench,
 } from 'lucide-react';
 import { BRAND_ASSETS } from '@/lib/brand-assets';
 import { cn } from '@/lib/cn';
@@ -56,6 +57,12 @@ const SECTIONS: { href: string; label: string; icon: LucideIcon; permission: str
     href: '/admin/credits',
     label: 'Document Credits',
     icon: Coins,
+    permission: 'settings.manage',
+  },
+  {
+    href: '/admin/document-tools',
+    label: 'Document Tools',
+    icon: Wrench,
     permission: 'settings.manage',
   },
   { href: '/admin/referrals', label: 'Referrals', icon: Gift, permission: 'revenue.view' },

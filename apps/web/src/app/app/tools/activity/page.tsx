@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { hasPermission, listToolActivity } from '@st/core';
+import { hasPermission, listToolActivity, TOOLS } from '@st/core';
 import { PageHeader } from '@/components/ui/page-header';
 import { Card } from '@/components/ui/card';
 import { Badge, EmptyState, PermissionDenied } from '@/components/ui/feedback';
@@ -53,7 +53,7 @@ export default async function ToolActivityPage() {
                     {r.title}
                   </td>
                   <td className="px-4 py-3">
-                    {TOOL_NAMES[r.tool] ?? r.tool}
+                    {TOOLS.find((t) => t.slug === r.slug)?.name ?? TOOL_NAMES[r.tool] ?? r.tool}
                     <span className="block text-xs text-slate-500">
                       {activityLabel(r.operation)}
                     </span>
@@ -84,7 +84,7 @@ export default async function ToolActivityPage() {
                     <div className="flex flex-wrap gap-3 text-sm font-semibold text-primary">
                       {r.available && r.isLatest && r.status === 'succeeded' ? (
                         <>
-                          <Link href={`${toolHref(r.tool)}?session=${r.sessionId}`}>
+                          <Link href={`${toolHref(r.slug)}?session=${r.sessionId}`}>
                             View result
                           </Link>
                           <a
@@ -94,7 +94,7 @@ export default async function ToolActivityPage() {
                           </a>
                         </>
                       ) : r.available ? (
-                        <Link href={`${toolHref(r.tool)}?session=${r.sessionId}`}>
+                        <Link href={`${toolHref(r.slug)}?session=${r.sessionId}`}>
                           Continue editing
                         </Link>
                       ) : (

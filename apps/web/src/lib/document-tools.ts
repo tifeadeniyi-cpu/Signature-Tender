@@ -7,13 +7,16 @@ import {
   getToolFlags,
   getToolLimits,
   getToolSession,
+  getToolsAdmin,
   listMyWorkspaces,
+  sessionTool,
+  toolAvailable,
   type ToolSession,
   type WorkspaceTool,
 } from '@st/core';
 import { auth } from './auth';
 import { db } from './db';
-import { env } from './env';
+import { env, providerEnv } from './env';
 import { WORKSPACE_COOKIE } from './session';
 
 /** Document Tools flags for this deployment's environment. Production has them all off. */
@@ -40,12 +43,20 @@ export async function currentWorkspaceId(userId: string): Promise<string> {
   return ws.id;
 }
 
-/** Loads a session and checks its tool is still switched on. */
+/** Loads a session and checks its tool is still switched on (flags and Founder Admin). */
 export async function toolSessionContext(sessionId: string) {
   const ctx = await toolsApiContext();
   const session = await getToolSession(db(), ctx.actor, sessionId);
   assertToolEnabled(ctx.flags, session.tool as WorkspaceTool);
+  const admin = await getToolsAdmin(db());
+  if (!toolAvailable(sessionTool(session), ctx.flags, admin.disabled))
+    throw new AppError('not_found', 'This tool is not available.');
   return { ...ctx, session };
+}
+
+/** Options for runs and quotes: this environment and its own provider credentials only. */
+export function toolRunOptions() {
+  return { env: env().APP_ENV, providerEnv: providerEnv() };
 }
 
 export async function toolUploadLimits() {
@@ -65,16 +76,19 @@ export function sessionView(s: ToolSession) {
     sizeBytes: number;
     pageCount: number;
     sourceDocumentId?: string;
+    contentType?: string;
   }) => ({
     id: f.id,
     name: f.name,
     sizeBytes: f.sizeBytes,
     pageCount: f.pageCount,
     sourceDocumentId: f.sourceDocumentId ?? null,
+    contentType: f.contentType ?? 'application/pdf',
   });
   return {
     id: s.id,
     tool: s.tool,
+    slug: sessionTool(s).slug,
     title: s.title,
     status: s.status,
     inputs: s.inputs.map(strip),

@@ -42,10 +42,10 @@ test.describe('redesigned dashboard (staging flag)', () => {
     await expect(
       page.locator('#all-products').getByRole('link', { name: /Merge PDF/ }),
     ).toBeVisible();
-    await expect(page.locator('#all-products').getByText('Edit PDF')).toBeVisible();
-    await expect(page.locator('#all-products').getByRole('link', { name: /Edit PDF/ })).toHaveCount(
-      0,
-    );
+    await expect(page.locator('#all-products').getByText('Fill PDF Forms')).toBeVisible();
+    await expect(
+      page.locator('#all-products').getByRole('link', { name: /Fill PDF Forms/ }),
+    ).toHaveCount(0);
     await page.keyboard.press('Escape');
 
     // Rejects non-PDFs, then uploads a PDF once and offers next steps.
@@ -64,7 +64,7 @@ test.describe('redesigned dashboard (staging flag)', () => {
     await expect(page.getByText('What would you like to do with this document?')).toBeVisible({
       timeout: 20_000,
     });
-    await expect(page.getByRole('button', { name: /Edit PDF/ }).last()).toBeDisabled();
+    await expect(page.getByRole('button', { name: /Fill Forms/ }).last()).toBeDisabled();
 
     // Choosing a tool opens it with the uploaded document already attached.
     await page.getByRole('button', { name: 'Split PDF' }).last().click();

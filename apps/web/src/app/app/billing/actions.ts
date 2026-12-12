@@ -391,3 +391,14 @@ export async function saveBillingSettingsAction(
     return fail(err);
   }
 }
+
+/** Pay Once for one Document Tools run (amount set in Founder Admin). Returns to the tool. */
+export async function payOnceToolAction(
+  _prev: BillingActionState,
+  form: FormData,
+): Promise<BillingActionState> {
+  const toolSessionId = String(form.get('toolSessionId') ?? '');
+  const raw = String(form.get('returnPath') ?? '');
+  const returnPath = raw.startsWith('/app/tools/') && !raw.startsWith('//') ? raw : '/app/tools';
+  return checkout({ kind: 'tool_operation', toolSessionId, returnPath }, returnPath);
+}

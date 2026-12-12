@@ -125,11 +125,11 @@ const CARDS: {
     href: '/app/tools/compress',
   },
   {
-    slug: 'word-to-pdf',
+    slug: 'convert-to-pdf',
     icon: Repeat,
     name: 'Convert PDF',
     body: 'Convert Word files and images to and from PDF.',
-    href: '/app/tools/word-to-pdf',
+    href: '/app/tools/convert-to-pdf',
   },
   {
     slug: 'fill',

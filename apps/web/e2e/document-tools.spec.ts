@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { signUpWithWorkspace } from './auth';
+import { grantCredits } from './credits';
 
 async function makePdf(pages: number, label: string) {
   const { PDFDocument } = await import('pdf-lib');
@@ -14,6 +15,7 @@ const SHOTS = process.env.TOOLS_SHOTS_DIR;
 test('document tools: catalog, merge, organize and send for signature', async ({ page }) => {
   test.setTimeout(120_000);
   await signUpWithWorkspace(page, 'Tola Tools', 'Tools Studio');
+  await grantCredits('Tools Studio', 500);
   await page.getByRole('link', { name: 'Document Tools' }).first().click();
   await expect(page.getByRole('heading', { level: 1, name: 'Document Tools' })).toBeVisible();
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/01-landing.png`, fullPage: true });
@@ -79,6 +81,7 @@ test('document tools: catalog, merge, organize and send for signature', async ({
 
 test('document tools: split by ranges and compress', async ({ page }) => {
   await signUpWithWorkspace(page, 'Sade Split', 'Split Studio');
+  await grantCredits('Split Studio', 500);
   await page.goto('/app/tools/split');
   await page.locator('input[type=file]').setInputFiles({
     name: 'four.pdf',
@@ -100,6 +103,7 @@ test('document tools: split by ranges and compress', async ({ page }) => {
 
 test('document tools: rejects non-PDF files', async ({ page }) => {
   await signUpWithWorkspace(page, 'Nia NoPdf', 'NoPdf Studio');
+  await grantCredits('NoPdf Studio', 500);
   await page.goto('/app/tools/merge');
   await page
     .locator('input[type=file]')

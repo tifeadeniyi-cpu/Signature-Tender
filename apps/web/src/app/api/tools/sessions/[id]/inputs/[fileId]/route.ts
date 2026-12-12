@@ -14,7 +14,8 @@ export async function GET(_req: Request, { params }: Params) {
     const { id, fileId } = await params;
     const { actor, session } = await toolSessionContext(id);
     const f = await readToolInput(db(), storage(), actor, session.id, fileId);
-    return pdfResponse(f.bytes, f.name, false);
+    const ref = session.inputs.find((x) => x.id === fileId);
+    return pdfResponse(f.bytes, f.name, false, ref?.contentType ?? 'application/pdf');
   } catch (err) {
     return apiError(err);
   }

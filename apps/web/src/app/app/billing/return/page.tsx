@@ -33,12 +33,12 @@ export default async function CheckoutReturn({
   const backHref = wizardBack
     ? wizardBack
     : status?.documentId
-    ? `/app/documents/${status.documentId}`
-    : ownReturn
-      ? ownReturn
-      : back && back.startsWith('/app/') && !back.startsWith('//')
-        ? back
-        : '/app/billing';
+      ? `/app/documents/${status.documentId}`
+      : ownReturn
+        ? ownReturn
+        : back && back.startsWith('/app/') && !back.startsWith('//')
+          ? back
+          : '/app/billing';
   const paid =
     status && ['paid', 'partially_refunded', 'refunded', 'disputed'].includes(status.status);
   const failed = status && ['failed', 'expired'].includes(status.status);
@@ -49,6 +49,9 @@ export default async function CheckoutReturn({
     status.documentId &&
     (status.requestStatus === 'sent' || status.requestStatus === 'in_progress');
   if (selfReady) redirect(wizardBack ?? `/app/documents/${status.documentId}/sign-now`);
+  // Pay Once for a document tool: back to the same tool session, ready to run.
+  if (paid && status.kind === 'tool_operation' && ownReturn)
+    redirect(`${ownReturn}${ownReturn.includes('?') ? '&' : '?'}paid=1`);
 
   return (
     <div className="mx-auto max-w-xl py-8">
@@ -74,9 +77,11 @@ export default async function CheckoutReturn({
                     ? status.requestStatus === 'sent' || status.requestStatus === 'in_progress'
                       ? 'Your request has been sent and recipients have been emailed.'
                       : 'Your credit is ready. Open the document to send it.'
-                    : status.kind === 'document_credits'
-                      ? `${status.purchasedCredits.toLocaleString('en-US')} Document Credits ${status.documentCredits ? 'have been added to your account. A receipt is in Billing & Credits.' : 'are being added.'}`
-                      : `${status.credits} ${status.credits === 1 ? 'credit has' : 'credits have'} been added to your workspace.`}
+                    : status.kind === 'tool_operation'
+                      ? 'Your one-time payment is confirmed. Go back to the tool to run it.'
+                      : status.kind === 'document_credits'
+                        ? `${status.purchasedCredits.toLocaleString('en-US')} Document Credits ${status.documentCredits ? 'have been added to your account. A receipt is in Billing & Credits.' : 'are being added.'}`
+                        : `${status.credits} ${status.credits === 1 ? 'credit has' : 'credits have'} been added to your workspace.`}
             </p>
             {status.kind === 'document_credits' ? (
               status.documentCredits ? (

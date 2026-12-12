@@ -21,7 +21,11 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
     if (part !== undefined && (!Number.isInteger(part) || part < 0))
       return Response.json({ error: 'Invalid part' }, { status: 422 });
     const f = await readToolOutput(db(), storage(), actor, session.id, part);
-    return pdfResponse(f.bytes, f.name, download);
+    const ref = part === undefined ? session.output : session.output?.parts?.[part];
+    const type = ref?.contentType ?? 'application/pdf';
+    // Only PDFs and images are shown inline; other formats always download.
+    const inline = type === 'application/pdf' || type.startsWith('image/');
+    return pdfResponse(f.bytes, f.name, download || !inline, type);
   } catch (err) {
     return apiError(err);
   }

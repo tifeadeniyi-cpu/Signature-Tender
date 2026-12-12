@@ -6,18 +6,18 @@ staging only.** Nothing here may reach production without the founder's explicit
 
 ## Status by milestone
 
-| Milestone                        | Status                          | Notes                                                                                    |
-| -------------------------------- | ------------------------------- | ---------------------------------------------------------------------------------------- |
-| 1. Foundation                    | Done                            | Sessions, operations, versioned working files, flags, shared workspace UI                |
-| 2. Organize tools + compress     | Done                            | Merge, split, reorder, rotate, delete, extract, compress                                 |
-| 3. PDF editor and form filling   | Not started (flag off)          | `pdf_editor_enabled`                                                                     |
-| 4. Conversion                    | Not started (flag off)          | Word to PDF needs an Office converter (LibreOffice worker or a paid API): needs approval |
-| 5. Document Credits and checkout | Not started (flags off)         | Tools are free in the preview; signing credits are never used                            |
-| 6. Signing integration           | Done (save, Send for Signature) | Result becomes a new unsigned document, then the normal wizard                           |
-| 7. OCR, protect, redaction, etc. | Not started (flags off)         | OCR needs a provider; redaction must remove content, never draw boxes                    |
-| 8. AI tools                      | Not started (flag off)          | Needs approved provider, limits and consent                                              |
-| 9. Founder Admin tabs            | Not started                     | Operation rows already hold the metadata for usage, cost and failure reports             |
-| 10. Staging verification         | Unit + end-to-end tests         | `packages/core/test/document-tools.test.ts`, `apps/web/e2e/document-tools.spec.ts`       |
+| Milestone                        | Status                                         | Notes                                                                              |
+| -------------------------------- | ---------------------------------------------- | ---------------------------------------------------------------------------------- |
+| 1. Foundation                    | Done                                           | Sessions, operations, versioned working files, flags, shared workspace UI          |
+| 2. Organize tools + compress     | Done                                           | Merge, split, reorder, rotate, delete, extract, compress                           |
+| 3. PDF editor and form filling   | Editor done; form filling not started          | See Expansion below                                                                |
+| 4. Conversion                    | Done (Office via Adobe, mock until configured) | See Expansion below                                                                |
+| 5. Document Credits and checkout | Done on staging                                | Credits reserve/redeem/release, Pay Once                                           |
+| 6. Signing integration           | Done (save, Send for Signature)                | Result becomes a new unsigned document, then the normal wizard                     |
+| 7. OCR, protect, redaction, etc. | Done                                           | OCR via Adobe (mock until configured); true redaction                              |
+| 8. AI tools                      | Done (beta)                                    | OpenAI, mock until configured; consent and limits                                  |
+| 9. Founder Admin tabs            | Done                                           | `/admin/document-tools`                                                            |
+| 10. Staging verification         | Unit + end-to-end tests                        | `packages/core/test/document-tools.test.ts`, `apps/web/e2e/document-tools.spec.ts` |
 
 ## Staging isolation check (2026-12-11)
 
@@ -96,3 +96,97 @@ Do not upload real customer documents to staging.
 0038, which open pull requests already use. If those merge into the staging branch later with an
 older journal timestamp, the build stops with "Migrations were skipped"; re-date their journal
 entries after this one (see `migrations.md`).
+
+---
+
+## Expansion (December 2026): 11 tools, providers, charging
+
+The Document Tools expansion: 11 core tools in three categories plus AI tools (beta). Built and
+switched on in development, test and staging only. Production flags stay off until the founder
+approves.
+
+### Tools and who processes them
+
+| Tool                                                                                                                                                             | Slug                            | Processing                                                                                                                                                                   |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Create PDF (images, Office, PDFs combined)                                                                                                                       | `create-pdf`                    | In-house (pdf-lib) for images/PDF; Adobe for Office files                                                                                                                    |
+| Convert to PDF                                                                                                                                                   | `convert-to-pdf`                | In-house for images; Adobe for Word/Excel/PowerPoint                                                                                                                         |
+| Convert from PDF                                                                                                                                                 | `convert-from-pdf`              | In-house for PNG/JPG/text (PDF.js + @napi-rs/canvas); Adobe for Word/Excel/PowerPoint                                                                                        |
+| Make Searchable (OCR)                                                                                                                                            | `ocr`                           | Adobe                                                                                                                                                                        |
+| Edit PDF (add text, shapes, images, drawing, highlights, checkmarks)                                                                                             | `edit`                          | In-house (pdf-lib). Does **not** edit existing text.                                                                                                                         |
+| Merge, Split, Reorder/Rotate/Delete/Extract pages                                                                                                                | `merge`, `split`, `organize`, … | In-house                                                                                                                                                                     |
+| Compress                                                                                                                                                         | `compress`                      | In-house                                                                                                                                                                     |
+| Protect / Unlock (AES-256)                                                                                                                                       | `protect`                       | In-house (qpdf compiled to WebAssembly)                                                                                                                                      |
+| Add Watermark, Add Page Numbers                                                                                                                                  | `watermark`, `page-numbers`     | In-house (pdf-lib)                                                                                                                                                           |
+| Redact PDF                                                                                                                                                       | `redact`                        | In-house: redacted pages are rebuilt from a rendered image with the areas painted black, metadata dropped, then verified by text extraction. Never a box on top of the text. |
+| AI tools (summarize, chat, compare, extract, explain, clauses, dates, obligations, generate, rewrite, grammar, translate, field and signature-field suggestions) | `ai-*`                          | OpenAI (Responses API, `store: false`, default model `gpt-5.4-mini`)                                                                                                         |
+
+Without credentials, provider tools run against a **clearly labelled mock** outside production
+(outputs carry a "SAMPLE OUTPUT" banner; runs are never charged). In production without
+credentials those tools show as not available. There is no fallback between environments.
+
+### Charging
+
+- Cost is shown before every run (`POST /api/tools/sessions/:id/quote`).
+- Credits: reserved when processing starts, redeemed only after the result is stored, released on
+  any failure. A client `runId` per click makes retries safe (no double processing or charge).
+- Pay Once: a `tool_operation` payment (Stripe test mode on staging) for one run of one session,
+  priced per tool in Founder Admin → Document Tools. Used by exactly one successful run.
+- Insufficient credits → "Need More Credits?" dialog; checkout returns to the same session.
+- Provider tools add a page surcharge above the included pages (Founder Admin).
+- Provider cost is recorded per call in `provider_usage`, separate from customer credits;
+  profitability by tool is in Founder Admin.
+
+### Privacy and safety
+
+- Credentials only from server environment variables; never sent to the browser or logged.
+- Operation records hold metadata only (sizes, pages, timings, costs). Passwords are never stored.
+- AI runs need an explicit consent checkbox; only extracted text is sent, capped by the admin
+  setting; results are labelled for review and not legal advice.
+- Originals and signed documents are never changed; every result is a new file, and saving creates
+  a new unsigned document. Working files expire after 24 hours.
+- Spending guard: daily/monthly limits, alerts at 50/75/90/100 %, automatic suspension at hard
+  limits, per-tool enable/disable.
+
+### Provider activation checklist (founder)
+
+Nothing here has been purchased or signed up for. To activate each provider on **staging**:
+
+**Adobe PDF Services** (Office ↔ PDF, OCR)
+
+1. Create an Adobe Developer Console project with PDF Services API on the **free tier (500
+   document transactions/month)**. Do not choose a paid plan.
+2. Review Adobe's data retention terms and commercial terms before any production use.
+3. In Vercel → Project → Settings → Environment Variables, **Preview (staging branch) only**, add
+   `PDF_SERVICES_CLIENT_ID` and `PDF_SERVICES_CLIENT_SECRET` (mark as Sensitive). Redeploy.
+4. Founder Admin → Document Tools → Adobe PDF Services → **Test connection** (uses no transaction).
+5. Keep the monthly transaction limit at 500 with "Suspend at hard limit" on.
+
+**OpenAI** (AI tools)
+
+1. Create an API key in a project with a **monthly budget cap** set in the OpenAI dashboard.
+2. Review OpenAI's data usage and retention policy for API data before production use.
+3. Add `OPENAI_API_KEY` (Sensitive) and optionally `OPENAI_MODEL=gpt-5.4-mini` to the staging
+   Preview environment. Redeploy.
+4. Founder Admin → Document Tools → OpenAI: enter current per-million token prices so cost and
+   margin are tracked, keep daily/monthly limits, **Test connection**.
+
+**Before any production use**
+
+- Open-source licence review: pdf-lib (MIT), PDF.js (Apache-2.0), @napi-rs/canvas (MIT),
+  qpdf (Apache-2.0) via @neslinesli93/qpdf-wasm (check package licence), jszip (MIT/GPLv3 dual — use
+  under MIT).
+- Approve service credit costs and Pay Once prices; approve enabling the production flags
+  (`pdf_editor_enabled`, `pdf_conversion_enabled`, `pdf_ocr_enabled`, `pdf_redaction_enabled`,
+  `ai_document_tools_enabled`).
+
+### Code map
+
+- `packages/core/src/document-tools/` — catalog, engine (new tools), convert, overlay, protect,
+  redact, render, ai, service (sessions, charging, favorites, continue, admin).
+- `packages/core/src/providers/` — settings, Adobe and OpenAI clients, usage guard and logging,
+  admin dashboard.
+- Migration `0050_document_tools_expansion.sql`.
+- Web: `app/app/tools/*`, `app/api/tools/*`, `app/admin/document-tools`.
+- Tests: `packages/core/test/document-tools-expansion.test.ts`,
+  `apps/web/e2e/document-tools-expansion.spec.ts`.

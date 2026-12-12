@@ -66,6 +66,7 @@ export const paymentKind = pgEnum('payment_kind', [
   'request',
   'subscription',
   'document_credits',
+  'tool_operation',
 ]);
 export const paymentStatus = pgEnum('payment_status', [
   'pending',
@@ -114,6 +115,9 @@ export const payments = pgTable(
     documentCredits: integer('document_credits').notNull().default(0),
     creditRateVersionId: uuid('credit_rate_version_id'),
     returnPath: text('return_path'),
+    /** `tool_operation` (Pay Once): the Document Tools session and tool it pays one run for. */
+    toolSessionId: uuid('tool_session_id'),
+    toolSlug: text('tool_slug'),
     createdBy: text('created_by').references(() => user.id, { onDelete: 'restrict' }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     paidAt: timestamp('paid_at', { withTimezone: true }),

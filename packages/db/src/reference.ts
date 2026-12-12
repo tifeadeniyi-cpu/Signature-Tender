@@ -274,28 +274,35 @@ export const FEATURE_FLAGS = [
   {
     key: 'pdf_editor_enabled',
     description:
-      'PDF editor: text, images, annotations, watermarks, page numbers, form filling. Not built yet.',
-    enabled: false,
+      'Edit PDF (add text, images, shapes, highlights, drawings), Add Watermark. Staging only.',
+    enabled: true,
+    environments: ['development', 'test', 'staging'],
   },
   {
     key: 'pdf_conversion_enabled',
-    description: 'Conversions to and from PDF. Not built yet.',
-    enabled: false,
+    description:
+      'Create PDF, Convert to PDF, Convert from PDF. Images and text in-house; Office formats via Adobe PDF Services. Staging only.',
+    enabled: true,
+    environments: ['development', 'test', 'staging'],
   },
   {
     key: 'pdf_ocr_enabled',
-    description: 'OCR for scanned PDFs. Needs a processing provider; not built yet.',
-    enabled: false,
+    description:
+      'OCR for scanned PDFs via Adobe PDF Services (mock until credentials). Staging only.',
+    enabled: true,
+    environments: ['development', 'test', 'staging'],
   },
   {
     key: 'pdf_redaction_enabled',
-    description: 'True content-level redaction. Not built yet.',
-    enabled: false,
+    description: 'Redact PDF (content removed, not covered) and Protect PDF. Staging only.',
+    enabled: true,
+    environments: ['development', 'test', 'staging'],
   },
   {
     key: 'ai_document_tools_enabled',
-    description: 'AI summaries and extraction. Needs approved provider limits; not built yet.',
-    enabled: false,
+    description: 'AI document tools via OpenAI (mock until a key is set). Staging only.',
+    enabled: true,
+    environments: ['development', 'test', 'staging'],
   },
   {
     key: 'universal_document_credits_enabled',

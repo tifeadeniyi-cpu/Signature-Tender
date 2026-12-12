@@ -21,6 +21,7 @@ import {
   reversePurchasedCredits,
 } from './credits/service';
 import { priceForCredits, quantityProblem } from './credits/rates';
+import { findTool } from './document-tools/catalog';
 
 /**
  * Billing and credits (spec Part 3). One signing request costs one credit. Credits come from
@@ -647,6 +648,18 @@ export const checkoutInput = z.discriminatedUnion('kind', [
       .refine((v) => !v.startsWith('//'))
       .nullish(),
   }),
+  z.object({
+    kind: z.literal('tool_operation'),
+    /** Pay Once: one run of one Document Tools session, priced in Founder Admin. */
+    toolSessionId: uuid,
+    countryCode: shopCountry,
+    returnPath: z
+      .string()
+      .max(300)
+      .regex(/^\/app\/[^\s]*$/)
+      .refine((v) => !v.startsWith('//'))
+      .nullish(),
+  }),
 ]);
 
 interface LocalPrice {
@@ -722,7 +735,9 @@ export async function beginCheckout(
     // Billing managers pay for anything. Anyone may pay $0.99 for a document they sign themselves.
     const ownSelfSign =
       input.kind === 'request' && (await isOwnSelfSign(tx, input.requestId, actor.userId));
-    if (!ownSelfSign) await requireBillingManager(tx, workspaceId);
+    // Pay Once: the person paying for their own tool run (their session; RLS shows only theirs).
+    const ownToolRun = input.kind === 'tool_operation';
+    if (!ownSelfSign && !ownToolRun) await requireBillingManager(tx, workspaceId);
     if (await isComplimentary(tx, workspaceId))
       throw new AppError('conflict', 'This workspace signs for free, so there is nothing to pay.');
     const acct = await accountRow(tx, workspaceId);
@@ -741,7 +756,59 @@ export async function beginCheckout(
     let mode: CheckoutPlan['mode'] = 'payment';
     let documentId: string | null = null;
 
-    if (input.kind === 'document_credits') {
+    if (input.kind === 'tool_operation') {
+      const [ts] = await tx
+        .select()
+        .from(schema.documentToolSessions)
+        .where(
+          and(
+            eq(schema.documentToolSessions.id, input.toolSessionId),
+            eq(schema.documentToolSessions.createdBy, actor.userId),
+            eq(schema.documentToolSessions.workspaceId, workspaceId),
+          ),
+        );
+      if (!ts) throw new AppError('not_found', 'Session not found');
+      const slug = String((ts.draft as { slug?: string }).slug ?? ts.tool);
+      const admin = await getConfigValue<{ oneTimeCents?: Record<string, number> }>(
+        tx as unknown as Database,
+        'document_tools.admin',
+        {},
+      );
+      const cents = admin.oneTimeCents?.[slug];
+      if (!cents || !Number.isInteger(cents) || cents < 50)
+        throw new AppError('invalid', 'Pay Once is not offered for this tool.');
+      const [unused] = await tx
+        .select({ id: schema.payments.id })
+        .from(schema.payments)
+        .where(
+          and(
+            eq(schema.payments.toolSessionId, ts.id),
+            eq(schema.payments.status, 'paid'),
+            sql`not exists (select 1 from document_tool_operations o where o.payment_id = ${schema.payments.id} and o.status = 'succeeded')`,
+          ),
+        );
+      if (unused) throw new AppError('conflict', 'This run is already paid for. Run the tool.');
+      const label = findTool(slug)?.name ?? 'Document tool';
+      plan = {
+        name: `Signature Tender: ${label} (one use)`,
+        description: `One use of ${label} for “${ts.title}”.`,
+        amountCents: cents,
+        currency: 'USD',
+      };
+      values = {
+        workspaceId,
+        kind: 'tool_operation',
+        description: `${label} (one use)`,
+        credits: 0,
+        amountCents: cents,
+        currency: 'USD',
+        toolSessionId: ts.id,
+        toolSlug: slug,
+        returnPath: input.returnPath ?? `/app/tools/${slug}?session=${ts.id}`,
+        billingCountry: country,
+        createdBy: actor.userId,
+      };
+    } else if (input.kind === 'document_credits') {
       // The amount is computed here from the published rate; the browser only sends a quantity.
       const { rate } = await rateForAccount(tx, acct?.billingCountry ?? null);
       const problem = quantityProblem(rate, input.credits);
@@ -903,7 +970,8 @@ export async function beginCheckout(
       planCode: values.planCode ?? null,
       requestId: values.requestId ?? null,
       documentId,
-      canLinkCustomer: !ownSelfSign || (await permitted(tx, workspaceId, 'billing.manage')),
+      canLinkCustomer:
+        (!ownSelfSign && !ownToolRun) || (await permitted(tx, workspaceId, 'billing.manage')),
     };
   });
 }
@@ -1706,6 +1774,7 @@ export async function getCheckoutStatus(db: Database, actor: ActorContext, sessi
       documentCredits,
       purchasedCredits: p.documentCredits,
       returnPath: p.returnPath,
+      toolSessionId: p.toolSessionId,
       credits: p.credits,
       amountCents: p.amountCents,
       currency: p.currency,

@@ -1,4 +1,5 @@
 import { fromMinorUnits } from '../currency';
+import { TOOLS } from '../document-tools/catalog';
 
 /** Formats a minor-unit amount. Pure (safe in the browser), unlike the config module. */
 export function formatCreditMoney(minor: number, currency = 'USD'): string {
@@ -106,41 +107,16 @@ export interface CreditSettings {
   purchasedCreditsExpire: boolean;
 }
 
-/** Staging baseline (10–20 credits per operation). Proposed; nothing is charged from this list yet. */
+/** Staging baseline from the tool registry (10–30 credits). Proposed; Founder Admin overrides. */
 export const DEFAULT_CREDIT_SETTINGS: CreditSettings = {
   serviceCosts: [
-    { service: 'merge', label: 'Merge PDF', category: 'tools', credits: 10, status: 'proposed' },
-    { service: 'split', label: 'Split PDF', category: 'tools', credits: 10, status: 'proposed' },
-    {
-      service: 'organize',
-      label: 'Organize Pages',
+    ...TOOLS.filter((t) => t.plannedCredits && t.workspace).map((t): ServiceCost => ({
+      service: t.slug,
+      label: t.name,
       category: 'tools',
-      credits: 10,
+      credits: t.plannedCredits!,
       status: 'proposed',
-    },
-    {
-      service: 'compress',
-      label: 'Compress PDF',
-      category: 'tools',
-      credits: 10,
-      status: 'proposed',
-    },
-    { service: 'edit', label: 'Edit PDF', category: 'tools', credits: 10, status: 'proposed' },
-    {
-      service: 'convert',
-      label: 'Convert File',
-      category: 'tools',
-      credits: 10,
-      status: 'proposed',
-    },
-    {
-      service: 'protect',
-      label: 'Protect PDF',
-      category: 'tools',
-      credits: 10,
-      status: 'proposed',
-    },
-    { service: 'ocr', label: 'OCR & Scan', category: 'tools', credits: 15, status: 'proposed' },
+    })),
     {
       service: 'self-sign',
       label: 'Sign for Yourself',
@@ -171,11 +147,21 @@ export function resolveCreditSettings(stored: unknown): CreditSettings {
     for (const [k, v] of Object.entries(s.planAllowances))
       if (Number.isInteger(v) && (v as number) >= 0) allowances[k] = v as number;
   return {
-    serviceCosts: Array.isArray(s.serviceCosts)
-      ? s.serviceCosts.filter(
-          (c) => c && typeof c.service === 'string' && Number.isInteger(c.credits) && c.credits > 0,
-        )
-      : DEFAULT_CREDIT_SETTINGS.serviceCosts,
+    // Saved costs win; services added later keep their baseline until someone sets them.
+    serviceCosts: (() => {
+      const saved = Array.isArray(s.serviceCosts)
+        ? s.serviceCosts.filter(
+            (c) =>
+              c && typeof c.service === 'string' && Number.isInteger(c.credits) && c.credits > 0,
+          )
+        : [];
+      return [
+        ...saved,
+        ...DEFAULT_CREDIT_SETTINGS.serviceCosts.filter(
+          (d) => !saved.some((c) => c.service === d.service),
+        ),
+      ];
+    })(),
     planAllowances: allowances,
     redemptionOrder: order.length ? order : DEFAULT_CREDIT_SETTINGS.redemptionOrder,
     purchasedCreditsExpire: false,

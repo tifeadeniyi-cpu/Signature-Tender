@@ -10,6 +10,7 @@ import {
   uniqueIndex,
   boolean,
   check,
+  primaryKey,
 } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 import { user } from './auth';
@@ -29,6 +30,8 @@ export interface ToolFileRef {
   pageCount: number;
   /** Set when the file was copied from an existing document (provenance only; never edited). */
   sourceDocumentId?: string;
+  /** MIME type when the file is not a PDF (images, Office files, ZIP, text). */
+  contentType?: string;
 }
 
 /** The latest result of a session. A new run replaces the reference, never the stored bytes. */
@@ -118,6 +121,13 @@ export const documentToolOperations = pgTable(
     /** Estimated processing cost in millionths of a US dollar. Labelled as an estimate. */
     costEstimateMicros: integer('cost_estimate_micros'),
     provider: text('provider').notNull().default('built_in'),
+    /** How the run was paid for: credits, pay_once, complimentary, free (mock) or none. 0050. */
+    chargeMethod: text('charge_method'),
+    paymentId: uuid('payment_id'),
+    holdId: uuid('hold_id'),
+    providerCostMicros: integer('provider_cost_micros'),
+    /** The catalog tool (e.g. 'watermark', 'ai-summarize'); `tool` is the processing workspace. */
+    slug: text('slug'),
     errorCategory: text('error_category'),
     /** Short reference for support; never contains document content. */
     errorRef: text('error_ref'),
@@ -204,5 +214,49 @@ export const documentLinks = pgTable('document_links', {
   createdBy: text('created_by')
     .notNull()
     .references(() => user.id, { onDelete: 'restrict' }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** Tools a person starred. Per person, never per organization. Migration 0050. */
+export const toolFavorites = pgTable(
+  'tool_favorites',
+  {
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    toolSlug: text('tool_slug').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ name: 'tool_favorites_pk', columns: [t.userId, t.toolSlug] })],
+);
+
+/** One call to an external document/AI provider (or its mock). No document content. */
+export const providerUsage = pgTable('provider_usage', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  provider: text('provider').notNull(),
+  mode: text('mode').notNull(),
+  operation: text('operation').notNull(),
+  toolSlug: text('tool_slug'),
+  workspaceId: uuid('workspace_id').references(() => workspaces.id, { onDelete: 'set null' }),
+  userId: text('user_id').references(() => user.id, { onDelete: 'set null' }),
+  status: text('status').notNull(),
+  transactions: integer('transactions').notNull().default(1),
+  inputTokens: integer('input_tokens'),
+  outputTokens: integer('output_tokens'),
+  costMicros: integer('cost_micros').notNull().default(0),
+  durationMs: integer('duration_ms'),
+  errorCode: text('error_code'),
+  errorRef: text('error_ref'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const providerAlerts = pgTable('provider_alerts', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  provider: text('provider').notNull(),
+  period: text('period').notNull(),
+  metric: text('metric').notNull(),
+  threshold: integer('threshold').notNull(),
+  value: bigint('value', { mode: 'number' }).notNull(),
+  limitValue: bigint('limit_value', { mode: 'number' }).notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
