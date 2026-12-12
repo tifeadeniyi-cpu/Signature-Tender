@@ -20,16 +20,8 @@ export type DocumentStatus = (typeof schema.documentStatus.enumValues)[number];
 export type RecipientRole = (typeof schema.recipientRole.enumValues)[number];
 export type FieldType = (typeof schema.fieldType.enumValues)[number];
 
-export const DOCUMENT_TYPES = [
-  { value: 'agreement', label: 'Agreement' },
-  { value: 'contract', label: 'Contract' },
-  { value: 'nda', label: 'NDA' },
-  { value: 'release', label: 'Release' },
-  { value: 'split_sheet', label: 'Split Sheet' },
-  { value: 'booking', label: 'Booking' },
-  { value: 'employment', label: 'Employment' },
-  { value: 'other', label: 'Other' },
-] as const;
+import { DOCUMENT_TYPES } from './document-types';
+export { DOCUMENT_TYPES };
 const documentTypeValues = DOCUMENT_TYPES.map((d) => d.value) as [string, ...string[]];
 
 export const RECIPIENT_ROLES: {

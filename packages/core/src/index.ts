@@ -47,3 +47,4 @@ export * from './pricing-engine-db';
 export * from './pricing-admin';
 export * from './countries';
 export * from './document-library';
+export * from './document-details';

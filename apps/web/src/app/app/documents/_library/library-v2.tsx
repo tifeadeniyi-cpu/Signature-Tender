@@ -186,6 +186,7 @@ export async function LibraryV2({ ctx, sp }: { ctx: AppContext; sp: Params }) {
         compress: avail('compress'),
       }}
       initialSelected={one(sp.selected) ?? null}
+      initialDetails={one(sp.doc) ?? null}
     />
   );
 }

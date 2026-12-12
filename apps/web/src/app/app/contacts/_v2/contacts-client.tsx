@@ -1662,7 +1662,7 @@ function SidePanel({
                 {docs.slice(0, tab === 'documents' ? 10 : 3).map((d) => (
                   <li key={d.documentId}>
                     <Link
-                      href={`/app/documents/${d.documentId}`}
+                      href={`/app/documents?doc=${d.documentId}`}
                       className="flex items-center justify-between rounded-lg border border-border px-3 py-2 text-sm hover:bg-cream"
                     >
                       <span className="min-w-0">

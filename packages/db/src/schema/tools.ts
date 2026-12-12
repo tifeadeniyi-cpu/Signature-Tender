@@ -177,3 +177,32 @@ export const documentUserState = pgTable(
     index('document_user_state_folder_idx').on(t.userId, t.folderId),
   ],
 );
+
+/** Internal notes on a document (migration 0043). Never shown to signers or written into the PDF. */
+export const documentNotes = pgTable('document_notes', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  documentId: uuid('document_id')
+    .notNull()
+    .references(() => documents.id, { onDelete: 'cascade' }),
+  authorUserId: text('author_user_id')
+    .notNull()
+    .references(() => user.id, { onDelete: 'restrict' }),
+  body: text('body').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** A relationship between two documents. Linking never changes who can open either one. */
+export const documentLinks = pgTable('document_links', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  documentId: uuid('document_id')
+    .notNull()
+    .references(() => documents.id, { onDelete: 'cascade' }),
+  relatedDocumentId: uuid('related_document_id')
+    .notNull()
+    .references(() => documents.id, { onDelete: 'cascade' }),
+  createdBy: text('created_by')
+    .notNull()
+    .references(() => user.id, { onDelete: 'restrict' }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});

@@ -295,6 +295,13 @@
       "when": 1797015469686,
       "tag": "0042_contacts_v2",
       "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1797015569686,
+      "tag": "0043_document_details",
+      "breakpoints": true
     }
   ]
 }

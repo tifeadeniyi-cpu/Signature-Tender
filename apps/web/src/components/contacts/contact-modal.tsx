@@ -564,7 +564,10 @@ export function ContactModal({
                     {rows.map((d) => (
                       <tr key={d.documentId} className="border-t border-border">
                         <td className="p-2.5 font-semibold text-heading">
-                          <Link href={`/app/documents/${d.documentId}`} className="hover:underline">
+                          <Link
+                            href={`/app/documents?doc=${d.documentId}`}
+                            className="hover:underline"
+                          >
                             {d.title}
                           </Link>
                         </td>
@@ -585,7 +588,7 @@ export function ContactModal({
                           <div className="flex flex-wrap gap-2 text-xs font-semibold">
                             <Link
                               className="text-primary hover:underline"
-                              href={`/app/documents/${d.documentId}`}
+                              href={`/app/documents?doc=${d.documentId}`}
                             >
                               Open Document
                             </Link>
@@ -642,7 +645,7 @@ export function ContactModal({
                         <td className="p-2.5">
                           <Link
                             className="text-xs font-semibold text-primary hover:underline"
-                            href={`/app/documents/${r.documentId}`}
+                            href={`/app/documents?doc=${r.documentId}`}
                           >
                             Open Signing Request
                           </Link>
@@ -675,7 +678,7 @@ export function ContactModal({
                           {t.documents.map((d) => (
                             <Link
                               key={d.id}
-                              href={`/app/documents/${d.id}`}
+                              href={`/app/documents?doc=${d.id}`}
                               className="mr-2 text-primary hover:underline"
                             >
                               {d.title}

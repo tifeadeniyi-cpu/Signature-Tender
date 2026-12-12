@@ -63,6 +63,8 @@ export const documents = pgTable(
       .notNull()
       .references(() => user.id, { onDelete: 'restrict' }),
     title: text('title').notNull(),
+    /** Optional summary shown in Document Details (migration 0043). Never written into the PDF. */
+    description: text('description'),
     documentType: text('document_type').notNull().default('agreement'),
     status: documentStatus('status').notNull().default('draft'),
     signingOrderEnabled: boolean('signing_order_enabled').notNull().default(false),

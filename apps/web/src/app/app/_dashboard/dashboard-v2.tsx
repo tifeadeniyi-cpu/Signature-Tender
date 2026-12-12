@@ -463,7 +463,7 @@ export async function DashboardV2({ ctx }: { ctx: AppContext }) {
               return (
                 <tr key={d.id} className="hover:bg-ivory/50">
                   <td className="px-5 py-3">
-                    <Link href={`/app/documents/${d.id}`} className="flex items-center gap-3">
+                    <Link href={`/app/documents?doc=${d.id}`} className="flex items-center gap-3">
                       <span
                         className="flex h-9 w-8 items-center justify-center rounded bg-red-50 text-[10px] font-bold text-red-700"
                         aria-hidden

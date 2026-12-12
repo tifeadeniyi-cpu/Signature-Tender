@@ -295,7 +295,7 @@ const groupInput = z.object({
     .optional()
     .nullable()
     .catch(null),
-  visibility: z.enum(['shared', 'private']).catch('shared'),
+  visibility: z.enum(['shared', 'private']).default('shared').catch('shared'),
 });
 
 export async function createContactGroup(
@@ -1054,8 +1054,7 @@ export async function contactRelatedTemplates(
     if (!docs.length) return [];
     const ids = [...new Set(docs.map((d) => d.templateId!))];
     const rows = (await tx.execute(sql`
-      select t.id, t.name, tc.name as category from templates t
-      left join template_categories tc on tc.id = t.category_id
+      select t.id, t.title as name, t.category from templates t
       where t.id = any(${sql`array[${sql.join(
         ids.map((i) => sql`${i}::uuid`),
         sql`, `,

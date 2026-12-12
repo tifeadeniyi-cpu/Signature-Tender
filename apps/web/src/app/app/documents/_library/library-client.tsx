@@ -36,6 +36,7 @@ import { cn } from '@/lib/cn';
 import { sendUpload } from '@/lib/upload-client';
 import type { StatusTone } from '@/lib/app-v2';
 import { PageThumb, usePdf } from '../../tools/_components/pdf-thumbs';
+import { DocumentModal } from '@/components/documents/document-modal';
 import {
   archiveManyAction,
   createFolderAction,
@@ -116,6 +117,8 @@ export function LibraryClient(props: {
     boolean
   >;
   initialSelected: string | null;
+  /** `?doc=<id>`: open Document Details on arrival (links from Contacts, Home and elsewhere). */
+  initialDetails?: string | null;
 }) {
   const { docs, nav, folders, tools } = props;
   const router = useRouter();
@@ -131,6 +134,14 @@ export function LibraryClient(props: {
   );
   const [notice, setNotice] = useState<BulkResult | null>(null);
   const [q, setQ] = useState(props.q);
+  const [detailsId, setDetailsId] = useState<string | null>(props.initialDetails ?? null);
+  const openDetails = (id: string | null) => {
+    setDetailsId(id);
+    const url = new URL(window.location.href);
+    if (id) url.searchParams.set('doc', id);
+    else url.searchParams.delete('doc');
+    window.history.replaceState(window.history.state, '', url);
+  };
   const [newFolder, setNewFolder] = useState<string | null>(null);
   const [uploading, setUploading] = useState<string | null>(null);
   const openPicker = useCallback(() => document.getElementById('library-upload')?.click(), []);
@@ -836,10 +847,20 @@ export function LibraryClient(props: {
             folders={folders}
             tools={tools}
             onClose={() => setSelectedId(null)}
+            onDetails={() => openDetails(selected.id)}
             run={run}
           />
         ) : null}
       </div>
+      <DocumentModal
+        id={detailsId}
+        ids={docs.map((d) => d.id)}
+        onNavigate={(id) => {
+          openDetails(id);
+          if (docs.some((d) => d.id === id)) setSelectedId(id);
+        }}
+        onClose={() => openDetails(null)}
+      />
     </div>
   );
 
@@ -924,6 +945,7 @@ function Preview({
   folders,
   tools,
   onClose,
+  onDetails,
   run,
 }: {
   doc: LibraryDoc;
@@ -931,6 +953,7 @@ function Preview({
   folders: { id: string; name: string }[];
   tools: Record<string, boolean>;
   onClose: () => void;
+  onDetails: () => void;
   run: (fn: () => Promise<BulkResult>) => void;
 }) {
   const { pdf, error } = usePdf(trash ? null : `/api/documents/${doc.id}/file`);
@@ -1037,12 +1060,13 @@ function Preview({
       </div>
       {!trash ? (
         <div className="mt-4 flex flex-col gap-2">
-          <Link
-            href={`/app/documents/${doc.id}`}
+          <button
+            type="button"
+            onClick={onDetails}
             className="flex h-11 items-center justify-center gap-2 rounded-lg bg-gold font-semibold text-primary hover:bg-soft-gold"
           >
             Open <ExternalLink className="size-4" aria-hidden />
-          </Link>
+          </button>
           {doc.isDraft && !doc.archived ? (
             <Link
               href={`/app/documents/${doc.id}/prepare/signers`}
