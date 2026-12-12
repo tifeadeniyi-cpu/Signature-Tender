@@ -18,6 +18,7 @@ import {
   Globe,
   type LucideIcon,
   ChartColumn,
+  LayoutTemplate,
 } from 'lucide-react';
 import { BRAND_ASSETS } from '@/lib/brand-assets';
 import { cn } from '@/lib/cn';
@@ -41,6 +42,12 @@ const SECTIONS: { href: string; label: string; icon: LucideIcon; permission: str
     href: '/admin/signature-studio',
     label: 'Signature Studio',
     icon: PenLine,
+    permission: 'settings.manage',
+  },
+  {
+    href: '/admin/templates',
+    label: 'Templates',
+    icon: LayoutTemplate,
     permission: 'settings.manage',
   },
   { href: '/admin/pricing', label: 'Global Pricing', icon: Globe, permission: 'settings.manage' },

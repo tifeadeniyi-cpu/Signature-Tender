@@ -9,11 +9,14 @@ import { sendUpload } from '@/lib/upload-client';
 interface Impact {
   original: { filename: string; pages: number };
   replacement: { filename: string; pages: number };
-  recipientsRetained: number;
+  recipientsRetained?: number;
+  rolesKept?: number;
   fieldsTotal: number;
   fieldsOnMissingPages: number;
-  pagesWithNewSize: number[];
-  fieldsToReview: number;
+  pagesWithNewSize?: number[];
+  fieldsToReview?: number;
+  variablesTotal?: number;
+  variablesOnMissingPages?: number;
 }
 
 /**
@@ -23,9 +26,14 @@ interface Impact {
 export function ReplaceDocument({
   documentId,
   disabled,
+  endpoint,
+  afterHref,
 }: {
   documentId: string;
   disabled?: boolean;
+  /** Defaults to the document replace route; templates pass their own. */
+  endpoint?: string;
+  afterHref?: string;
 }) {
   const router = useRouter();
   const input = useRef<HTMLInputElement>(null);
@@ -35,7 +43,7 @@ export function ReplaceDocument({
   const [error, setError] = useState<string | null>(null);
 
   async function post(f: File, mode: 'preview' | 'confirm') {
-    const res = await sendUpload(`/api/documents/${documentId}/replace`, f, { mode });
+    const res = await sendUpload(endpoint ?? `/api/documents/${documentId}/replace`, f, { mode });
     const body = (await res.json().catch(() => ({}))) as { impact?: Impact; error?: string };
     if (!res.ok || !body.impact)
       throw new Error(body.error ?? 'The document could not be replaced.');
@@ -64,7 +72,7 @@ export function ReplaceDocument({
       await post(file, 'confirm');
       setImpact(null);
       setFile(null);
-      router.push(`/app/documents/${documentId}/prepare/document?replaced=1`);
+      router.push(afterHref ?? `/app/documents/${documentId}/prepare/document?replaced=1`);
       router.refresh();
     } catch (e) {
       setError((e as Error).message);
@@ -113,14 +121,16 @@ export function ReplaceDocument({
             </dl>
             <ul className="list-disc space-y-1 pl-5">
               <li>
-                Recipients ({impact.recipientsRetained}), your message and settings stay as they
-                are.
+                {impact.rolesKept !== undefined
+                  ? `Signer roles (${impact.rolesKept}), fill-in details and settings stay as they are.`
+                  : `Recipients (${impact.recipientsRetained}), your message and settings stay as they are.`}
               </li>
               <li>The current file is kept as an earlier version.</li>
               {impact.fieldsTotal ? (
                 <li>
                   All {impact.fieldsTotal} fields are kept and marked to be checked. You confirm
-                  their placement in Add Signing Fields before you can send.
+                  their placement before you can{' '}
+                  {impact.rolesKept !== undefined ? 'publish' : 'send'}.
                 </li>
               ) : null}
               {impact.fieldsOnMissingPages ? (
@@ -130,7 +140,14 @@ export function ReplaceDocument({
                   does not have and will move to its last page.
                 </li>
               ) : null}
-              {impact.pagesWithNewSize.length ? (
+              {impact.variablesOnMissingPages ? (
+                <li className="text-warning">
+                  {impact.variablesOnMissingPages} fill-in detail
+                  {impact.variablesOnMissingPages === 1 ? ' is' : 's are'} on missing pages and will
+                  move to the last page.
+                </li>
+              ) : null}
+              {impact.pagesWithNewSize?.length ? (
                 <li className="text-warning">
                   Page size changed on page{impact.pagesWithNewSize.length === 1 ? '' : 's'}{' '}
                   {impact.pagesWithNewSize.join(', ')}.

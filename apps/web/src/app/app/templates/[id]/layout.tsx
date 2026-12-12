@@ -4,6 +4,7 @@ import { loadTemplatePage } from '@/lib/templates';
 import { PageHeader } from '@/components/ui/page-header';
 import { Alert, Badge } from '@/components/ui/feedback';
 import { TemplateNav } from './template-nav';
+import { appV2Enabled } from '@/lib/app-v2';
 
 const STATUS: Record<string, { label: string; tone: 'success' | 'neutral' | 'warning' }> = {
   active: { label: 'Active', tone: 'success' },
@@ -35,7 +36,7 @@ export default async function TemplateLayout({
         description={`${t.category} · ${t.publishedVersion ? `Version ${t.publishedVersion} published` : 'Not published yet'}${data.draft && t.publishedVersion ? ' · Unpublished changes' : ''}`}
         actions={<Badge tone={s.tone}>{s.label}</Badge>}
       />
-      <TemplateNav id={id} canUse={data.canUse} />
+      <TemplateNav id={id} canUse={data.canUse} steps={await appV2Enabled()} />
       {!data.canEdit ? (
         <Alert tone="info" className="mb-4">
           You can view this template, but you cannot change it.

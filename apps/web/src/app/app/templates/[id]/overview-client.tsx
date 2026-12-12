@@ -32,6 +32,8 @@ export function DetailsForm({
     category: string;
     documentType: string;
     shared: boolean;
+    subcategory?: string | null;
+    tags?: string[];
   };
 }) {
   const [state, act, pending] = useActionState(
@@ -82,6 +84,28 @@ export function DetailsForm({
             />
           </label>
         </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className={label}>
+            Subcategory (optional)
+            <input
+              name="subcategory"
+              maxLength={60}
+              defaultValue={initial.subcategory ?? ''}
+              className={input}
+              placeholder="For example: Service Agreements"
+            />
+          </label>
+          <label className={label}>
+            Tags (optional, comma separated)
+            <input
+              name="tags"
+              maxLength={320}
+              defaultValue={(initial.tags ?? []).join(', ')}
+              className={input}
+              placeholder="consulting, retainer"
+            />
+          </label>
+        </div>
         <label className="flex items-center gap-2 text-sm text-heading">
           <input type="checkbox" name="shared" defaultChecked={initial.shared} className="size-4" />
           Share with everyone in the workspace who can use templates
@@ -101,6 +125,7 @@ const STEP_HREF: Record<TemplateIssue['step'], string> = {
   recipients: 'roles',
   fields: 'fields',
   settings: 'settings',
+  variables: 'variables',
 };
 
 export function PublishPanel({

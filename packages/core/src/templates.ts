@@ -15,6 +15,14 @@ import {
 } from './documents';
 import type { ObjectStorage } from './storage';
 import { sha256Hex } from './signing-crypto';
+import { validateValues, recordTemplateUsage } from './template-library/service';
+import {
+  formatValue,
+  stampValues,
+  standardFontFor,
+  type VariablePlacement,
+} from './template-library/generate';
+import type { TemplateVariable } from './template-library/content';
 
 /**
  * Templates (spec Part 18). A template holds a PDF with placeholder recipients ("Artist",
@@ -28,14 +36,21 @@ const uuid = z.string().uuid();
 const documentTypeValues = DOCUMENT_TYPES.map((d) => d.value) as [string, ...string[]];
 
 export const DEFAULT_TEMPLATE_CATEGORIES = [
-  'Agreements',
   'Contracts',
+  'Agreements',
+  'Business',
+  'Employment & HR',
+  'Finance',
+  'Real Estate',
+  'Legal',
+  'Sales & Proposals',
+  'Personal',
+  'Nonprofit',
+  // Earlier categories stay available for templates that use them.
   'Music & Rights',
   'Booking & Events',
-  'Finance',
   'Employment',
   'Human Resources',
-  'Legal',
   'Custom',
 ] as const;
 
@@ -45,6 +60,11 @@ export const templateDetailsSchema = z.object({
   category: z.string().trim().min(1, 'Choose a category').max(40),
   documentType: z.enum(documentTypeValues, { message: 'Choose a document type' }),
   shared: z.boolean().default(true),
+  subcategory: z.string().trim().max(60).nullable().optional(),
+  tags: z
+    .array(z.string().trim().min(1).max(30))
+    .max(10, 'Use up to 10 tags')
+    .optional(),
 });
 export type TemplateDetails = z.input<typeof templateDetailsSchema>;
 
@@ -310,6 +330,7 @@ export async function getTemplate(db: Database, actor: ActorContext, templateId:
       recipients: parsePlaceholders(v.recipients),
       fields: parseFields(v.fields),
       settings: documentSettingsSchema.parse(v.settings ?? {}),
+      variables: parseVariables(v.variables),
     });
     return {
       template: t,
@@ -360,6 +381,7 @@ async function editableVersion(tx: Tx, templateId: string, actor: ActorContext) 
       settings: latest.settings,
       signingOrderEnabled: latest.signingOrderEnabled,
       emailMessage: latest.emailMessage,
+      variables: latest.variables,
       createdBy: actor.userId,
     })
     .returning();
@@ -547,7 +569,7 @@ export async function saveTemplateSettings(
 }
 
 export interface TemplateIssue {
-  step: 'recipients' | 'fields' | 'settings';
+  step: 'recipients' | 'fields' | 'settings' | 'variables';
   message: string;
 }
 
@@ -556,8 +578,21 @@ export function checkTemplate(v: {
   recipients: Placeholder[];
   fields: TemplateField[];
   settings: DocumentSettings;
+  variables?: TemplateVariableDef[];
 }): TemplateIssue[] {
-  return checkReadiness({
+  const vars = v.variables ?? [];
+  const varIssues: TemplateIssue[] = [
+    ...vars
+      .filter((x) => !x.placement)
+      .map((x) => ({ step: 'variables' as const, message: `Place “${x.label}” on the document.` })),
+    ...vars
+      .filter((x) => x.placement && (x.placement.page > v.pageCount || x.reviewRequired))
+      .map((x) => ({
+        step: 'variables' as const,
+        message: `Check where “${x.label}” is printed after the document was replaced.`,
+      })),
+  ];
+  return [...varIssues, ...checkReadiness({
     file: { pageCount: v.pageCount },
     recipients: v.recipients.map((r) => ({
       id: r.id,
@@ -568,12 +603,13 @@ export function checkTemplate(v: {
       recipientId: f.recipientId,
       type: f.type as FieldType,
       page: f.page,
+      reviewRequired: (f as { reviewRequired?: boolean }).reviewRequired,
     })),
     settings: v.settings,
   }).map((i) => ({
-    step: i.step === 'signers' ? 'recipients' : i.step === 'document' ? 'settings' : i.step,
+    step: (i.step === 'signers' ? 'recipients' : i.step === 'document' ? 'settings' : i.step) as TemplateIssue['step'],
     message: i.message,
-  }));
+  }))];
 }
 
 /** Publishes the draft. Later edits create a new version; documents keep the one they used. */
@@ -592,6 +628,7 @@ export async function publishTemplate(
       recipients: parsePlaceholders(draft.recipients),
       fields: parseFields(draft.fields),
       settings: documentSettingsSchema.parse(draft.settings ?? {}),
+      variables: parseVariables(draft.variables),
     });
     if (issues.length) return { ok: false as const, issues };
     const res = await tx
@@ -718,6 +755,8 @@ export async function duplicateTemplate(
       title: `Copy of ${t.title}`.slice(0, 200),
       description: t.description,
       category: t.category,
+      subcategory: t.subcategory,
+      tags: t.tags,
       documentType: t.documentType,
       shared: t.shared,
     });
@@ -735,6 +774,7 @@ export async function duplicateTemplate(
       settings: latest.settings,
       signingOrderEnabled: latest.signingOrderEnabled,
       emailMessage: latest.emailMessage,
+      variables: latest.variables,
       createdBy: actor.userId,
     });
     await recordAudit(tx, {
@@ -787,6 +827,8 @@ export const templateUseSchema = z.object({
       }),
     )
     .min(1),
+  /** Fill-in values for the template's variables, printed on the new document's copy. */
+  values: z.record(z.string(), z.union([z.string(), z.boolean()])).default({}),
 });
 export type UseTemplateInput = z.input<typeof templateUseSchema>;
 
@@ -836,9 +878,27 @@ export async function createDocumentFromTemplate(
     if (!byId.has(p.id)) throw new AppError('invalid', `Add a person for ${p.label}.`);
 
   // The document gets its own copy of the PDF so retention and deletion never touch the template.
-  const bytes = await storage.get(v.storageKey);
+  let bytes: Uint8Array = await storage.get(v.storageKey);
   if (sha256Hex(bytes) !== v.sha256)
     throw new Error(`Integrity check failed for template version ${v.id}`);
+  // Fill-in values are printed on the document's copy; the template file is never changed.
+  const variables = (Array.isArray(v.variables) ? v.variables : []) as (TemplateVariable & {
+    placement: VariablePlacement | null;
+  })[];
+  if (variables.length) {
+    const { values, errors } = validateValues(variables, input.values, await standardFontFor());
+    const first = Object.values(errors)[0];
+    if (first) throw new AppError('invalid', first);
+    const printed = Object.fromEntries(
+      variables.filter((x) => values[x.key]).map((x) => [x.key, formatValue(x, values[x.key]!)]),
+    );
+    bytes = await stampValues(
+      bytes,
+      variables.flatMap((x) => (x.placement ? [{ ...x.placement, key: x.key }] : [])),
+      printed,
+    );
+  }
+  const fileSha = sha256Hex(bytes);
   const documentId = crypto.randomUUID();
   const key = `ws/${t.workspaceId}/doc/${documentId}/v1/${crypto.randomUUID()}.pdf`;
   await storage.put(key, bytes, 'application/pdf');
@@ -865,8 +925,8 @@ export async function createDocumentFromTemplate(
         storageKey: key,
         originalFilename: v.originalFilename,
         contentType: 'application/pdf',
-        sizeBytes: v.sizeBytes,
-        sha256: v.sha256,
+        sizeBytes: bytes.byteLength,
+        sha256: fileSha,
         pageCount: v.pageCount,
         createdBy: actor.userId,
       });
@@ -906,6 +966,14 @@ export async function createDocumentFromTemplate(
             options: f.options ?? null,
           })),
         );
+      await recordTemplateUsage(tx, {
+        userId: actor.userId,
+        workspaceId: t.workspaceId,
+        templateId: t.id,
+        templateVersionId: v.id,
+        documentId,
+        action: 'use',
+      });
       await recordAudit(tx, {
         workspaceId: t.workspaceId,
         actorUserId: actor.userId,
@@ -921,4 +989,196 @@ export async function createDocumentFromTemplate(
     throw err;
   }
   return { documentId };
+}
+
+
+// ---------------------------------------------------------------------------------------------
+// Fill-in values ("variables"): what the sender completes when using the template, and where
+// each one is printed. Stored on the version, so published versions keep theirs.
+
+const placementSchema = z
+  .object({
+    page: z.number().int().min(1),
+    x: z.number().min(0).max(1),
+    y: z.number().min(0).max(1),
+    width: z.number().gt(0).max(1),
+    height: z.number().gt(0).max(1),
+  })
+  .refine((p) => p.x + p.width <= 1.0001 && p.y + p.height <= 1.0001, 'Keep it inside the page');
+
+export const templateVariableSchema = z
+  .object({
+    key: z
+      .string()
+      .trim()
+      .regex(/^[a-z][a-z0-9_]{0,39}$/, 'Use lowercase letters, numbers and underscores'),
+    label: z.string().trim().min(1, 'Name the detail').max(60),
+    type: z.enum(['text', 'long_text', 'number', 'currency', 'date', 'email', 'phone', 'dropdown', 'checkbox', 'address']),
+    required: z.boolean().default(true),
+    placeholder: z.string().trim().max(80).optional(),
+    defaultValue: z.string().trim().max(160).optional(),
+    options: z.array(z.string().trim().min(1).max(60)).max(30).optional(),
+    placement: placementSchema.nullable().default(null),
+    reviewRequired: z.boolean().optional(),
+  })
+  .refine((v) => v.type !== 'dropdown' || (v.options?.length ?? 0) >= 2, 'Add at least two options');
+export type TemplateVariableDef = z.output<typeof templateVariableSchema>;
+
+function parseVariables(v: unknown): TemplateVariableDef[] {
+  return (Array.isArray(v) ? v : []) as TemplateVariableDef[];
+}
+
+export async function saveTemplateVariables(
+  db: Database,
+  actor: ActorContext,
+  templateId: string,
+  raw: z.input<typeof templateVariableSchema>[],
+  meta: Meta = {},
+) {
+  const list = z.array(templateVariableSchema).max(40, 'Use up to 40 details').parse(raw);
+  const keys = new Set<string>();
+  for (const v of list) {
+    if (keys.has(v.key)) throw new AppError('invalid', `Two details use the key “${v.key}”.`);
+    keys.add(v.key);
+  }
+  await withActor(db, actor, async (tx) => {
+    const { template: t, version } = await editableVersion(tx, templateId, actor);
+    for (const v of list)
+      if (v.placement && v.placement.page > version.pageCount)
+        throw new AppError('invalid', `“${v.label}” is on a page the document does not have.`);
+    // Saving from the editor confirms placements.
+    const clean = list.map(({ reviewRequired: _r, ...v }) => v);
+    await tx
+      .update(schema.templateVersions)
+      .set({ variables: clean, updatedAt: new Date() })
+      .where(eq(schema.templateVersions.id, version.id));
+    await tx.update(schema.templates).set({ updatedAt: new Date() }).where(eq(schema.templates.id, templateId));
+    await recordAudit(tx, {
+      workspaceId: t.workspaceId,
+      actorUserId: actor.userId,
+      action: 'template.variables_updated',
+      targetType: 'template',
+      targetId: templateId,
+      metadata: { count: list.length },
+      ...meta,
+    });
+  });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Replacing a template's document (on its draft version)
+
+export interface TemplateReplacementImpact {
+  original: { filename: string; pages: number };
+  replacement: { filename: string; pages: number };
+  rolesKept: number;
+  fieldsTotal: number;
+  fieldsOnMissingPages: number;
+  variablesTotal: number;
+  variablesOnMissingPages: number;
+}
+
+/**
+ * Replaces the PDF on the template's draft version. Roles, variables and settings are kept; every
+ * field and printed detail is kept and flagged for review, and those on pages that no longer
+ * exist move to the last page. Publishing stays blocked until placements are confirmed. Published
+ * versions, and documents created from them, are never touched.
+ */
+export async function replaceTemplateSource(
+  db: Database,
+  storage: ObjectStorage,
+  actor: ActorContext,
+  templateId: string,
+  filename: string,
+  bytes: Uint8Array,
+  limits: { maxBytes: number; maxPages: number },
+  opts: { confirm: boolean },
+  meta: Meta = {},
+): Promise<TemplateReplacementImpact> {
+  const info = await inspectPdf(bytes, limits);
+  const current = await withActor(db, actor, async (tx) => (await editableVersion(tx, templateId, actor)).version);
+  const fields = parseFields(current.fields);
+  const vars = parseVariables(current.variables);
+  const impact: TemplateReplacementImpact = {
+    original: { filename: current.originalFilename, pages: current.pageCount },
+    replacement: { filename, pages: info.pageCount },
+    rolesKept: parsePlaceholders(current.recipients).length,
+    fieldsTotal: fields.length,
+    fieldsOnMissingPages: fields.filter((f) => f.page > info.pageCount).length,
+    variablesTotal: vars.length,
+    variablesOnMissingPages: vars.filter((v) => v.placement && v.placement.page > info.pageCount).length,
+  };
+  if (!opts.confirm) return impact;
+  const t = await withActor(db, actor, (tx) => loadTemplate(tx, templateId));
+  const key = `ws/${t.workspaceId}/tpl/${templateId}/${crypto.randomUUID()}.pdf`;
+  await storage.put(key, bytes, 'application/pdf');
+  try {
+    await withActor(db, actor, async (tx) => {
+      const { version } = await editableVersion(tx, templateId, actor);
+      const last = info.pageCount;
+      await tx
+        .update(schema.templateVersions)
+        .set({
+          storageKey: key,
+          originalFilename: filename.slice(0, 255) || 'template.pdf',
+          sizeBytes: bytes.byteLength,
+          sha256: info.sha256,
+          pageCount: info.pageCount,
+          fields: parseFields(version.fields).map((f) => ({ ...f, page: Math.min(f.page, last), reviewRequired: true })),
+          variables: parseVariables(version.variables).map((v) =>
+            v.placement ? { ...v, placement: { ...v.placement, page: Math.min(v.placement.page, last) }, reviewRequired: true } : v,
+          ),
+          updatedAt: new Date(),
+        })
+        .where(eq(schema.templateVersions.id, version.id));
+      await recordAudit(tx, {
+        workspaceId: t.workspaceId,
+        actorUserId: actor.userId,
+        action: 'template.source_replaced',
+        targetType: 'template',
+        targetId: templateId,
+        metadata: { sha256: info.sha256, pages: info.pageCount, previousPages: impact.original.pages },
+        ...meta,
+      });
+    });
+  } catch (err) {
+    await storage.delete(key).catch(() => undefined);
+    throw err;
+  }
+  return impact;
+}
+
+/** Create Template "Start from an existing document": copies the document's current file. */
+export async function createTemplateFromDocument(
+  db: Database,
+  storage: ObjectStorage,
+  actor: ActorContext,
+  documentId: string,
+  details: TemplateDetails,
+  limits: { maxBytes: number; maxPages: number },
+  meta: Meta = {},
+): Promise<{ id: string }> {
+  if (!uuid.safeParse(documentId).success) throw new AppError('not_found', 'Document not found');
+  const file = await withActor(db, actor, async (tx) => {
+    const [d] = await tx.select().from(schema.documents).where(eq(schema.documents.id, documentId));
+    if (!d) throw new AppError('not_found', 'Document not found');
+    const [f] = await tx
+      .select()
+      .from(schema.documentFiles)
+      .where(and(eq(schema.documentFiles.documentId, documentId), eq(schema.documentFiles.kind, 'original')))
+      .orderBy(desc(schema.documentFiles.version))
+      .limit(1);
+    if (!f) throw new AppError('not_found', 'This document has no file yet.');
+    return { ...f, workspaceId: d.workspaceId };
+  });
+  const bytes = await storage.get(file.storageKey);
+  if (sha256Hex(bytes) !== file.sha256) throw new Error(`Integrity check failed for document file ${file.id}`);
+  return createTemplateFromUpload(
+    db,
+    storage,
+    actor,
+    { ...details, workspaceId: file.workspaceId, filename: file.originalFilename, bytes },
+    limits,
+    meta,
+  );
 }

@@ -303,6 +303,10 @@ export const templates = pgTable(
     shared: boolean('shared').notNull().default(true),
     /** Latest published version number; 0 until first published. */
     publishedVersion: integer('published_version').notNull().default(0),
+    subcategory: text('subcategory'),
+    tags: text('tags').array().notNull().default(sql`'{}'::text[]`),
+    /** Set when the template was copied from the Signature Tender Library. */
+    librarySlug: text('library_slug'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
     deletedAt: timestamp('deleted_at', { withTimezone: true }),
@@ -338,6 +342,9 @@ export const templateVersions = pgTable(
     settings: jsonb('settings').$type<Record<string, unknown>>().notNull().default({}),
     signingOrderEnabled: boolean('signing_order_enabled').notNull().default(false),
     emailMessage: text('email_message'),
+    /** Fill-in values the sender completes when using the template, with where they print. */
+    variables: jsonb('variables').$type<unknown[]>().notNull().default([]),
+    changeNotes: text('change_notes'),
     publishedAt: timestamp('published_at', { withTimezone: true }),
     publishedBy: text('published_by').references(() => user.id, { onDelete: 'restrict' }),
     createdBy: text('created_by')
@@ -354,3 +361,53 @@ export const templateVersions = pgTable(
       .where(sql`published_at is null`),
   ],
 );
+
+/** Curated Signature Tender Library: admin-controlled metadata. Content comes from code. */
+export const templateLibrary = pgTable('template_library', {
+  slug: text('slug').primaryKey(),
+  status: text('status').$type<'draft' | 'published' | 'archived'>().notNull().default('published'),
+  category: text('category').notNull(),
+  subcategory: text('subcategory'),
+  tags: text('tags').array().notNull().default(sql`'{}'::text[]`),
+  jurisdiction: text('jurisdiction').notNull().default(''),
+  featured: boolean('featured').notNull().default(false),
+  displayOrder: integer('display_order').notNull().default(0),
+  qualityReviewedAt: timestamp('quality_reviewed_at', { withTimezone: true }),
+  synthetic: boolean('synthetic').notNull().default(true),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const templateLibraryCategories = pgTable('template_library_categories', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  name: text('name').notNull(),
+  parentName: text('parent_name'),
+  icon: text('icon'),
+  displayOrder: integer('display_order').notNull().default(0),
+  status: text('status').$type<'active' | 'hidden'>().notNull().default('active'),
+});
+
+export const templateFavorites = pgTable('template_favorites', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: text('user_id')
+    .notNull()
+    .references(() => user.id, { onDelete: 'cascade' }),
+  templateId: uuid('template_id').references(() => templates.id, { onDelete: 'cascade' }),
+  librarySlug: text('library_slug'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const templateUsage = pgTable('template_usage', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: text('user_id')
+    .notNull()
+    .references(() => user.id, { onDelete: 'cascade' }),
+  workspaceId: uuid('workspace_id'),
+  templateId: uuid('template_id'),
+  templateVersionId: uuid('template_version_id'),
+  librarySlug: text('library_slug'),
+  documentId: uuid('document_id'),
+  action: text('action').$type<'view' | 'use' | 'customize' | 'favorite' | 'duplicate'>().notNull(),
+  synthetic: boolean('synthetic').notNull().default(false),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});

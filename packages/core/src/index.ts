@@ -50,3 +50,7 @@ export * from './document-library';
 export * from './document-details';
 export * from './signing-rewards';
 export * from './draft-source';
+export * from './template-library/content';
+export * from './template-library/service';
+export { generateLibraryPdf, stampValues, formatValue, type VariablePlacement, type GeneratedField } from './template-library/generate';
+export * from './template-library/admin';
