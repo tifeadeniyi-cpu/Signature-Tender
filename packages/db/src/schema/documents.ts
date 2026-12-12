@@ -185,6 +185,8 @@ export const documentFields = pgTable(
     required: boolean('required').notNull().default(true),
     label: text('label'),
     options: jsonb('options').$type<string[]>(),
+    /** Set when the PDF was replaced; cleared when the sender saves placements again (0045). */
+    reviewRequired: boolean('review_required').notNull().default(false),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [

@@ -1,5 +1,5 @@
 'use client';
-import { useId, useState, useTransition } from 'react';
+import { useEffect, useId, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { ArrowDown, ArrowUp, BookUser, Plus, Trash2, UserRound, X } from 'lucide-react';
 import { ContactPicker } from '@/components/contacts/contact-picker';
@@ -10,6 +10,7 @@ import type { ActionState } from '@/lib/action-result';
 import { Card, CardHeader } from '@/components/ui/card';
 import { Button, buttonClass } from '@/components/ui/button';
 import { Alert } from '@/components/ui/feedback';
+import { Modal } from '@/components/ui/modal';
 import { FormStatus } from '@/components/ui/form-status';
 import { colorFor } from '@/components/documents/colors';
 import { saveRecipientsAction } from '../../../actions';
@@ -47,7 +48,13 @@ export function SignersEditor({
   contactsEnabled = false,
   documentTitle,
   contactTypes = [],
+  embedded = false,
+  onRecipientsChange,
 }: {
+  /** Step 1 of the Send for Signature pop-up: no Roles sidebar or Back link. */
+  embedded?: boolean;
+  /** Lets Step 1 show the sign-in reward for the people being added. */
+  onRecipientsChange?: (r: { role: string; email: string }[]) => void;
   /** Contacts v2 (staging): picker, saved-contact links and "save as contact". */
   contactsEnabled?: boolean;
   documentTitle?: string;
@@ -107,12 +114,30 @@ export function SignersEditor({
     return null;
   }
 
-  function save(next?: string) {
+  /** People removed from the list who already have fields: the sender decides what happens. */
+  const [removal, setRemoval] = useState<{ next?: string; choice: Record<string, string> } | null>(
+    null,
+  );
+  const removedWithFields = initial.filter(
+    (r) => r.id && (fieldCounts[r.id] ?? 0) > 0 && !rows.some((x) => x.id === r.id),
+  );
+  const takers = rows.filter((r) => r.id && roles.find((x) => x.value === r.role)?.canHaveFields);
+
+  function save(next?: string, reassign?: Record<string, string>) {
     const p = problems();
     if (p) return setState({ ok: false, message: p });
+    if (!reassign && removedWithFields.length) {
+      return setRemoval({
+        next,
+        choice: Object.fromEntries(removedWithFields.map((r) => [r.id!, takers[0]?.id ?? ''])),
+      });
+    }
     start(async () => {
       const res = await saveRecipientsAction(documentId, {
         signingOrderEnabled: orderEnabled,
+        reassign: reassign
+          ? Object.fromEntries(Object.entries(reassign).filter(([, to]) => to))
+          : undefined,
         recipients: rows.map((r, i) => ({
           id: r.id,
           name: r.name.trim(),
@@ -132,16 +157,20 @@ export function SignersEditor({
     });
   }
 
+  useEffect(() => {
+    onRecipientsChange?.(rows.map((r) => ({ role: r.role, email: r.email })));
+  }, [rows, onRecipientsChange]);
+
   const losingFields = rows.filter(
     (r) =>
       r.id && (fieldCounts[r.id] ?? 0) > 0 && !roles.find((x) => x.value === r.role)?.canHaveFields,
   );
 
   return (
-    <div className="grid gap-6 lg:grid-cols-[1fr_300px]">
+    <div className={embedded ? 'flex flex-col gap-6' : 'grid gap-6 lg:grid-cols-[1fr_300px]'}>
       <Card>
         <CardHeader
-          title="Who needs to sign?"
+          title={embedded ? 'Recipients' : 'Who needs to sign?'}
           description={`Up to ${maxSigners} signers per request. Reviewers and people who receive a copy do not count toward that limit.`}
         />
         <fieldset disabled={disabled || pending} className="flex flex-col gap-4">
@@ -388,12 +417,16 @@ export function SignersEditor({
         <div className="mt-4 flex flex-col gap-3">
           <FormStatus state={state} />
           <div className="flex flex-wrap justify-between gap-2">
-            <Link
-              href={`/app/documents/${documentId}/prepare/document`}
-              className={buttonClass('ghost')}
-            >
-              Back
-            </Link>
+            {embedded ? (
+              <span />
+            ) : (
+              <Link
+                href={`/app/documents/${documentId}/prepare/document`}
+                className={buttonClass('ghost')}
+              >
+                Back
+              </Link>
+            )}
             {disabled ? (
               <Link
                 href={`/app/documents/${documentId}/prepare/fields`}
@@ -411,28 +444,82 @@ export function SignersEditor({
                   onClick={() => save(`/app/documents/${documentId}/prepare/fields`)}
                   disabled={pending}
                 >
-                  Save and continue
+                  {embedded ? 'Continue to Add Signing Fields' : 'Save and continue'}
                 </Button>
               </span>
             )}
           </div>
         </div>
       </Card>
-      <Card className="h-fit">
-        <h2 className="font-display text-lg">Roles</h2>
-        <ul className="mt-3 flex flex-col gap-3 text-sm">
-          {roles.map((x) => (
-            <li key={x.value}>
-              <p className="font-semibold text-heading">{x.label}</p>
-              <p>{x.description}</p>
-            </li>
-          ))}
-        </ul>
-        <p className="mt-4 border-t border-border pt-4 text-sm">
-          Signers in this request: <strong className="text-heading">{signerCount}</strong> of{' '}
-          {maxSigners}
-        </p>
-      </Card>
+      <Modal
+        open={removal !== null}
+        onClose={() => setRemoval(null)}
+        title="Fields for removed recipients"
+        size="md"
+      >
+        {removal ? (
+          <div className="flex flex-col gap-4 text-sm">
+            <p>
+              These people have fields on the document. Choose who takes over their fields, or
+              remove the fields.
+            </p>
+            {removedWithFields.map((r) => (
+              <Select
+                key={r.id}
+                label={`${r.name} (${fieldCounts[r.id!]} field${fieldCounts[r.id!] === 1 ? '' : 's'})`}
+                value={removal.choice[r.id!] ?? ''}
+                onChange={(v) =>
+                  setRemoval((x) => (x ? { ...x, choice: { ...x.choice, [r.id!]: v } } : x))
+                }
+              >
+                {takers.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    Move to {t.name || t.email}
+                  </option>
+                ))}
+                <option value="">Remove their fields</option>
+              </Select>
+            ))}
+            {takers.length === 0 ? (
+              <p className="text-xs text-slate-text">
+                To move fields to someone new, save the new recipient first.
+              </p>
+            ) : null}
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="ghost" onClick={() => setRemoval(null)}>
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                onClick={() => {
+                  const r = removal;
+                  setRemoval(null);
+                  save(r.next, r.choice);
+                }}
+              >
+                Save recipients
+              </Button>
+            </div>
+          </div>
+        ) : null}
+      </Modal>
+      {embedded ? null : (
+        <Card className="h-fit">
+          <h2 className="font-display text-lg">Roles</h2>
+          <ul className="mt-3 flex flex-col gap-3 text-sm">
+            {roles.map((x) => (
+              <li key={x.value}>
+                <p className="font-semibold text-heading">{x.label}</p>
+                <p>{x.description}</p>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-4 border-t border-border pt-4 text-sm">
+            Signers in this request: <strong className="text-heading">{signerCount}</strong> of{' '}
+            {maxSigners}
+          </p>
+        </Card>
+      )}
       {contactsEnabled ? (
         <ContactFormDialog
           open={addFor !== null}

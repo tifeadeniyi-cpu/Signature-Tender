@@ -337,3 +337,27 @@ export async function markSignerAccount(db: Database, token: string, userId: str
   )) as unknown as { ok: boolean }[];
   return Boolean(r?.ok);
 }
+
+/** Founder Admin: save the reward policy (platform admins only; audited in the database). */
+export async function saveSigningRewardPolicy(
+  db: Database,
+  staffUserId: string,
+  input: z.input<typeof signingRewardPolicySchema>,
+) {
+  const parsed = signingRewardPolicySchema.parse(input);
+  await withActor(db, { userId: staffUserId }, async (tx) => {
+    await tx.execute(sql`select st_save_signing_reward_policy(${JSON.stringify(parsed)}::jsonb)`);
+  });
+  return parsed;
+}
+
+/** Founder Admin: reward outcomes in the last 30 days (counts and credits only). */
+export async function signingRewardSummary(db: Database, staffUserId: string) {
+  return withActor(db, { userId: staffUserId }, async (tx) => {
+    return (await tx.execute(sql`select * from st_signing_reward_summary()`)) as unknown as {
+      status: string;
+      events: number;
+      credits: number;
+    }[];
+  });
+}

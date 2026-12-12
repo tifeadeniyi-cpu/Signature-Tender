@@ -26,7 +26,7 @@ async function upload(page: Page, title: string, pages = 3) {
     });
   await page.getByLabel('Document type').selectOption('agreement');
   await page.getByRole('button', { name: 'Upload and continue' }).click();
-  await expect(page).toHaveURL(/signers/);
+  await expect(page).toHaveURL(/prepare\/(signers|document)/);
 }
 
 test.describe('document details pop-up (staging flag)', () => {

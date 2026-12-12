@@ -66,6 +66,8 @@ export async function sendInvitations(invitations: Invitation[], c: RequestConte
             workspaceName: brand ?? c.workspaceName,
             message: c.message,
             reminder: c.reminder,
+            customSubject: inv.emailSubject,
+            requireSignIn: inv.requireAccountSignIn,
           });
     await send(
       inv.email,

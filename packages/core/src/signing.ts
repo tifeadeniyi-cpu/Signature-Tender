@@ -109,6 +109,10 @@ export interface Invitation {
   email: string;
   token: string;
   kind: 'sign' | 'completed_copy';
+  /** The sender's subject line for the invitation, when they set one. */
+  emailSubject?: string | null;
+  /** The recipient must sign in to a Signature Tender account with this email to sign. */
+  requireAccountSignIn?: boolean;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -253,6 +257,21 @@ async function assignTokens(
   kind: Invitation['kind'],
 ): Promise<Invitation[]> {
   const out: Invitation[] = [];
+  const opts = new Map<string, { emailSubject: string | null; requireAccountSignIn: boolean }>();
+  for (const rid of new Set(recipients.map((r) => r.requestId))) {
+    const [req] = await tx
+      .select({ settings: schema.signingRequests.settings })
+      .from(schema.signingRequests)
+      .where(eq(schema.signingRequests.id, rid));
+    const st = (req?.settings ?? {}) as {
+      emailSubject?: string | null;
+      requireAccountSignIn?: boolean;
+    };
+    opts.set(rid, {
+      emailSubject: st.emailSubject ?? null,
+      requireAccountSignIn: Boolean(st.requireAccountSignIn),
+    });
+  }
   for (const r of recipients) {
     const token = newSecret();
     await tx
@@ -265,7 +284,14 @@ async function assignTokens(
         ...(kind === 'sign' ? { status: 'notified' as const, notifiedAt: new Date() } : {}),
       })
       .where(eq(schema.requestRecipients.id, r.id));
-    out.push({ recipientId: r.id, name: r.name, email: r.email, token, kind });
+    out.push({
+      recipientId: r.id,
+      name: r.name,
+      email: r.email,
+      token,
+      kind,
+      ...opts.get(r.requestId),
+    });
   }
   return out;
 }

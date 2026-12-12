@@ -3,6 +3,9 @@ import { deflateSync, crc32 } from 'node:zlib';
 import { sql } from 'drizzle-orm';
 import { createDb, withBillingSystem, schema } from '@st/db';
 import {
+  saveSigningRewardPolicy,
+  signingRewardSummary,
+  getSigningRewardPolicy,
   MemoryStorage,
   createWorkspace,
   createDocumentFromUpload,
@@ -256,5 +259,24 @@ describe('sign-in signing rewards', () => {
     await expect(reverseSigningReward(db, ev!.id, 'again')).rejects.toMatchObject({
       code: 'conflict',
     });
+  });
+});
+
+describe('founder admin reward policy', () => {
+  it('only platform admins can change the policy, and the change is audited', async () => {
+    const staff = await makeUser('rw_staff');
+    const nobody = await makeUser('rw_nobody');
+    await own.db.insert(schema.platformAdmins).values({ userId: staff, role: 'founder' });
+    await expect(saveSigningRewardPolicy(db, nobody, { requesterCredits: 50 })).rejects.toThrow();
+    const before = await getSigningRewardPolicy(db);
+    await saveSigningRewardPolicy(db, staff, { ...before, requesterCredits: 12 });
+    expect((await getSigningRewardPolicy(db)).requesterCredits).toBe(12);
+    const audit = (await own.db.execute(
+      sql`select count(*)::int as n from audit_events where action = 'rewards.policy_updated' and actor_user_id = ${staff}`,
+    )) as unknown as { n: number }[];
+    expect(audit[0]!.n).toBe(1);
+    expect(Array.isArray(await signingRewardSummary(db, staff))).toBe(true);
+    await expect(signingRewardSummary(db, nobody)).rejects.toThrow();
+    await saveSigningRewardPolicy(db, staff, before);
   });
 });

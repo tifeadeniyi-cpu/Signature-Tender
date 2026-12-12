@@ -360,7 +360,7 @@ export async function getDocument(db: Database, actor: ActorContext, documentId:
 }
 
 /** Documents with an open or completed signing request are frozen; edits would change what was sent. */
-async function assertNotSent(tx: Tx, documentId: string) {
+export async function assertNotSent(tx: Tx, documentId: string) {
   const rows = (await tx.execute(
     sql`select 1 from signing_requests where document_id = ${documentId}::uuid and status not in ('declined','expired','cancelled') limit 1`,
   )) as unknown as unknown[];
@@ -369,7 +369,7 @@ async function assertNotSent(tx: Tx, documentId: string) {
 }
 
 /** Locks the document row for editing; moves it into `preparing` (or back from ready_to_send). */
-async function beginEdit(tx: Tx, documentId: string) {
+export async function beginEdit(tx: Tx, documentId: string) {
   await loadDocument(tx, documentId); // not_found if invisible to this user
   const editable = (await tx.execute(
     sql`select st_can_edit_document(${documentId}::uuid) as ok`,
@@ -418,7 +418,12 @@ export async function saveRecipients(
   db: Database,
   actor: ActorContext,
   documentId: string,
-  input: { signingOrderEnabled: boolean; recipients: z.input<typeof recipientInputSchema>[] },
+  input: {
+    signingOrderEnabled: boolean;
+    recipients: z.input<typeof recipientInputSchema>[];
+    /** Removed recipient id → kept recipient id that takes over their fields. */
+    reassign?: Record<string, string>;
+  },
   limits: { maxSigners: number },
   meta: Meta = {},
 ) {
@@ -464,6 +469,19 @@ export async function saveRecipients(
       .where(eq(schema.documentRecipients.documentId, documentId));
     const keep = new Set(recipients.map((r) => r.id).filter(Boolean));
     const removed = existing.filter((e) => !keep.has(e.id)).map((e) => e.id);
+    // Fields of a removed person move to the recipient the sender chose (never silently).
+    for (const [from, to] of Object.entries(input.reassign ?? {})) {
+      if (!removed.includes(from) || !keep.has(to)) continue;
+      await tx
+        .update(schema.documentFields)
+        .set({ recipientId: to })
+        .where(
+          and(
+            eq(schema.documentFields.recipientId, from),
+            eq(schema.documentFields.documentId, documentId),
+          ),
+        );
+    }
     for (const id of removed)
       await tx.delete(schema.documentRecipients).where(eq(schema.documentRecipients.id, id));
     // Two passes avoid unique-email clashes when people swap rows.
@@ -615,7 +633,7 @@ export interface ReadinessIssue {
 export function checkReadiness(data: {
   file: { pageCount: number } | null;
   recipients: { id: string; name: string; role: RecipientRole }[];
-  fields: { recipientId: string; type: FieldType; page: number }[];
+  fields: { recipientId: string; type: FieldType; page: number; reviewRequired?: boolean }[];
   settings: DocumentSettings;
   now?: Date;
 }): ReadinessIssue[] {
@@ -636,6 +654,12 @@ export function checkReadiness(data: {
   }
   if (data.file && data.fields.some((f) => f.page > data.file!.pageCount))
     issues.push({ step: 'fields', message: 'A field is on a page that no longer exists.' });
+  const review = data.fields.filter((f) => f.reviewRequired).length;
+  if (review)
+    issues.push({
+      step: 'fields',
+      message: `${review} field${review === 1 ? '' : 's'} need${review === 1 ? 's' : ''} their placement checked after the document was replaced.`,
+    });
   const now = data.now ?? new Date();
   if (data.settings.expiresAt && new Date(`${data.settings.expiresAt}T23:59:59Z`) <= now)
     issues.push({ step: 'settings', message: 'The expiration date has passed.' });
@@ -771,4 +795,30 @@ export async function documentFileInfo(
       };
   }
   return Object.fromEntries(Object.entries(out).map(([k, { v: _v, ...rest }]) => [k, rest]));
+}
+
+/**
+ * Saves some settings (and optionally the email message) without touching the rest. Used where
+ * one setting appears in two steps (for example "Require recipients to sign in" in Step 1 and
+ * Step 3), so both always show the same stored value.
+ */
+export async function patchDocumentSettings(
+  db: Database,
+  actor: ActorContext,
+  documentId: string,
+  patch: Partial<z.input<typeof documentSettingsSchema>>,
+  emailMessage?: string,
+  meta: Meta = {},
+) {
+  const data = await getDocument(db, actor, documentId);
+  return saveSettings(
+    db,
+    actor,
+    documentId,
+    {
+      settings: { ...data.document.settings, ...patch },
+      emailMessage: emailMessage ?? data.document.emailMessage ?? undefined,
+    },
+    meta,
+  );
 }

@@ -18,6 +18,7 @@ import {
   finalizeRequest,
   verifyRequestIntegrity,
   getDocument,
+  patchDocumentSettings,
 } from '@st/core';
 import { env } from '@/lib/env';
 import { storage } from '@/lib/storage';
@@ -142,6 +143,20 @@ export async function saveSettingsAction(
     documentId,
     (actor) => saveSettings(db(), actor, documentId, input, meta),
     'Settings saved.',
+  );
+}
+
+/** Saves some settings without touching the others (Step 1 and Step 3 share these). */
+export async function patchSettingsAction(
+  documentId: string,
+  patch: Partial<Settings['settings']>,
+  emailMessage?: string,
+): Promise<ActionState> {
+  const meta = await requestMeta();
+  return run(
+    documentId,
+    (actor) => patchDocumentSettings(db(), actor, documentId, patch, emailMessage, meta),
+    'Saved.',
   );
 }
 
