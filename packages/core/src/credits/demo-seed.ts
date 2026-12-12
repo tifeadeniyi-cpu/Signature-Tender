@@ -280,9 +280,9 @@ export async function seedBillingDemo(owner: Database, env: { APP_ENV?: string }
     await grant(
       reed.id,
       'reed',
-      4999,
+      5000,
       day(10),
-      'Team: 4,999 Document Credits for this billing period',
+      'Team: 5,000 Document Credits for this billing period',
     );
     await pay(reed.id, {
       key: 'reed_5000',

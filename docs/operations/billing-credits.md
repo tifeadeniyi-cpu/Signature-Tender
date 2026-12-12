@@ -47,7 +47,7 @@ request. They are shown separately ("Signing credits") and are never converted.
   past payments) and publishes the new one.
 - **Local currencies allowed.** Published: 100 credits = CA$1.40, £0.75, A$1.55 (rounded from the
   USD rate; editable in Founder Admin → Document Credits as new versions).
-- **Monthly plan credits: go ahead** with the model formula: Starter 999, Business 2,499, Team 4,999
+- **Monthly plan credits: go ahead** with the model formula, rounded up: Starter 1,000, Business 2,500, Team 5,000
   per month. Yearly invoices grant twelve months at once, valid for that year. An explicit admin
   setting (even "none") overrides these defaults.
 - **Service costs:** new costs to come from the founder.

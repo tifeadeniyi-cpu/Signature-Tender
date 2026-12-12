@@ -403,9 +403,9 @@ describe('dashboard and subscriptions', () => {
 
   it('plans include monthly Document Credits by default', () => {
     expect(resolveCreditSettings(null).planAllowances).toEqual({
-      starter: 999,
-      business: 2499,
-      team: 4999,
+      starter: 1000,
+      business: 2500,
+      team: 5000,
     });
     // An explicit admin choice (even none) wins over the default.
     expect(resolveCreditSettings({ planAllowances: {} }).planAllowances).toEqual({});
@@ -513,10 +513,10 @@ describe('demo seed', () => {
     const morgan = 'demo-morgan-reed';
     const d = await getCreditDashboard(db, { userId: morgan }, a.organization);
     expect(d.kind).toBe('organization');
-    // 5,000 + 1,000 purchased − 60 last month; 4,999 allowance − 125 this month.
+    // 5,000 + 1,000 purchased − 60 last month; 5,000 allowance − 125 this month.
     expect(d.balance.pools.purchased).toBe(5940);
-    expect(d.balance.pools.subscription).toBe(4874);
-    expect(d.allowance).toMatchObject({ granted: 4999, used: 125, remaining: 4874 });
+    expect(d.balance.pools.subscription).toBe(4875);
+    expect(d.allowance).toMatchObject({ granted: 5000, used: 125, remaining: 4875 });
     expect(d.allocation?.members).toHaveLength(4);
   });
 });

@@ -285,7 +285,7 @@ export default async function AdminCreditsPage() {
           </table>
           <h3 className="mt-4 font-semibold">Monthly Document Credits per plan</h3>
           <p className="text-xs text-slate-text">
-            Empty means none. Model formula: monthly USD price × 100 (e.g. $9.99 → 999). Existing
+            Empty means none. Model formula: monthly USD price × 100, rounded up (e.g. $9.99 → 1,000). Existing
             subscribers receive a changed allowance from their next paid invoice.
           </p>
           <div className="mt-2 flex flex-wrap gap-3 text-sm">
