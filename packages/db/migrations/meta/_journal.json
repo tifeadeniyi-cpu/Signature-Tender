@@ -281,6 +281,13 @@
       "when": 1797013116397,
       "tag": "0039_pricing_sync_payg",
       "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1797013350000,
+      "tag": "0044_website_analytics",
+      "breakpoints": true
     }
   ]
 }

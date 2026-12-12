@@ -36,6 +36,8 @@ export const SITE_PAGES = [
   'legal',
   'sign_up',
   'sign_in',
+  'compare',
+  'solutions',
 ] as const;
 
 export const PAGE_LABEL: Record<string, string> = {
@@ -47,6 +49,10 @@ export const PAGE_LABEL: Record<string, string> = {
   legal: 'Legal pages',
   sign_up: 'Create account',
   sign_in: 'Sign in',
+  compare: 'Comparisons',
+  solutions: 'Solutions',
+  app_billing: 'Billing & Credits (signed in)',
+  app: 'App (signed in)',
   other: 'Other pages',
 };
 
@@ -65,6 +71,8 @@ export function pageGroup(pathname: string): string {
   if (p.startsWith('/legal')) return 'legal';
   if (p.startsWith('/sign-up')) return 'sign_up';
   if (p.startsWith('/sign-in')) return 'sign_in';
+  if (p.startsWith('/compare')) return 'compare';
+  if (p.startsWith('/solutions')) return 'solutions';
   return 'other';
 }
 

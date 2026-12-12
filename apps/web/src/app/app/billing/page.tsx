@@ -8,6 +8,7 @@ import {
   getCardOnFile,
   getConfigValue,
   reconcileCredits,
+  productCode,
 } from '@st/core';
 import { db } from '@/lib/db';
 import { getVisitorCountry } from '@/lib/market';
@@ -346,6 +347,7 @@ export default async function BillingPage({
                       <ActionButton
                         action={changePlanAction.bind(null, p.code)}
                         label={`Switch to ${p.name}`}
+                        track={productCode('plan', p.code)}
                         variant="secondary"
                         disabled={!canBuy}
                       />
@@ -353,6 +355,7 @@ export default async function BillingPage({
                       <ActionButton
                         action={subscribeAction.bind(null, p.code)}
                         label={`Choose ${p.name}`}
+                        track={productCode('plan', p.code)}
                         disabled={!canBuy}
                       />
                     )}
@@ -462,6 +465,7 @@ export default async function BillingPage({
                   <ActionButton
                     action={buyCreditsAction.bind(null, p.code)}
                     label={p.credits === 1 ? 'Buy 1 credit' : `Buy ${p.credits} credits`}
+                    track={productCode('price', p.code)}
                     disabled={!canBuy}
                     className="mt-4"
                   />

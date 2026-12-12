@@ -87,3 +87,66 @@ export const subscriptionEvents = pgTable(
     ),
   ],
 );
+
+/** Page views per day and page group (every page shown, including moves within the site). */
+export const sitePageviewsDaily = pgTable(
+  'site_pageviews_daily',
+  {
+    day: date('day').notNull(),
+    page: text('page').notNull(),
+    views: integer('views').notNull().default(0),
+  },
+  (t) => [primaryKey({ columns: [t.day, t.page] })],
+);
+
+/** Unique visitors per day: a count only. */
+export const siteVisitorsDaily = pgTable('site_visitors_daily', {
+  day: date('day').primaryKey(),
+  visitors: integer('visitors').notNull().default(0),
+});
+
+/**
+ * Today's salted visitor hashes, only so a second page view on the same day isn't counted
+ * twice. Rows from earlier days are deleted when the next day's salt is made.
+ */
+export const siteVisitorSeen = pgTable(
+  'site_visitor_seen',
+  {
+    day: date('day').notNull(),
+    hash: text('hash').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.day, t.hash] })],
+);
+
+/** The random salt for one day's visitor hashes. Deleted after that day. */
+export const siteVisitorSalt = pgTable('site_visitor_salt', {
+  day: date('day').primaryKey(),
+  salt: text('salt').notNull(),
+});
+
+/** Visits per day by country (two-letter code) and by device type. */
+export const siteVisitDetailsDaily = pgTable(
+  'site_visit_details_daily',
+  {
+    day: date('day').notNull(),
+    dim: text('dim').notNull(),
+    value: text('value').notNull(),
+    visits: integer('visits').notNull().default(0),
+  },
+  (t) => [
+    primaryKey({ columns: [t.day, t.dim, t.value] }),
+    check('site_visit_details_dim', sql`${t.dim} IN ('country', 'device')`),
+  ],
+);
+
+/** Clicks per day by page group and a short click code (never a URL or text). */
+export const siteClicksDaily = pgTable(
+  'site_clicks_daily',
+  {
+    day: date('day').notNull(),
+    page: text('page').notNull(),
+    target: text('target').notNull(),
+    clicks: integer('clicks').notNull().default(0),
+  },
+  (t) => [primaryKey({ columns: [t.day, t.page, t.target] })],
+);

@@ -67,3 +67,16 @@ export async function acceptMeasurement(
 /** Every measurement endpoint answers the same way, so a response reveals nothing. */
 export const noContent = () =>
   new Response(null, { status: 204, headers: { 'Cache-Control': 'no-store' } });
+
+/**
+ * An unsalted hash of the request's network address and browser, used only to count a visitor
+ * once per day. The database mixes it with a salt that changes daily and is then thrown away, so
+ * the stored value can't be matched across days or turned back into an address.
+ */
+export async function visitorKey(req: Request): Promise<string> {
+  const ip =
+    req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ?? req.headers.get('x-real-ip') ?? '';
+  const raw = `${ip}|${req.headers.get('user-agent') ?? ''}|${new URL(req.url).host}`;
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(raw));
+  return Buffer.from(digest).toString('base64url');
+}

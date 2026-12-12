@@ -7,6 +7,7 @@ import {
   pageGroup,
   type TrafficSource,
 } from '@st/core/measurement';
+import { clickPage, isClickTarget, linkTarget } from '@st/core/website-tracking';
 import { optedOut } from '@/components/product/analytics';
 
 /**
@@ -44,9 +45,22 @@ function navigationType(): string {
   return nav?.type ?? 'navigate';
 }
 
-/** Counts one visit per page load that arrives from outside the site. Reloads don't count. */
+let lastView = { path: '', at: 0 };
+
+/**
+ * Counts one visit per page load that arrives from outside the site (reloads don't count), and
+ * one page view for every page shown, including moves between pages within the site.
+ */
 export function VisitBeacon() {
   const pathname = usePathname();
+  useEffect(() => {
+    if (optedOut()) return;
+    // One view per page shown: ignore the same page reported twice in a row within a second.
+    const now = Date.now();
+    if (lastView.path === pathname && now - lastView.at < 1000) return;
+    lastView = { path: pathname, at: now };
+    post('/api/t/view', { page: pageGroup(pathname) });
+  }, [pathname]);
   useEffect(() => {
     if (visitCounted || optedOut()) return;
     visitCounted = true;
@@ -141,6 +155,40 @@ export function ActiveTime() {
       window.removeEventListener('pagehide', flush);
       flush();
     };
+  }, []);
+  return null;
+}
+
+// Signed-in and recipient areas where no clicks are recorded at all, and signed-in areas where
+// only named buttons (data-track) are recorded.
+const NO_CLICKS =
+  /^\/(admin|admin-reauth|sign|r|claim|invite|my-documents|retrieve|onboarding)(\/|$)/;
+const NAMED_ONLY = /^\/app(\/|$)/;
+
+/**
+ * Click counts. A button or link marked with `data-track="cta:…"`, `"nav:…"` or `"product:…"`
+ * is recorded by that code. Any other link on the public site is recorded only as the page group
+ * it leads to, `outbound` or `email`. Never the URL, the link text or anything typed.
+ */
+export function ClickBeacon() {
+  useEffect(() => {
+    if (optedOut()) return;
+    const onClick = (e: MouseEvent) => {
+      const path = window.location.pathname;
+      if (NO_CLICKS.test(path)) return;
+      const el = e.target instanceof Element ? e.target : null;
+      if (!el) return;
+      const named = el.closest<HTMLElement>('[data-track]');
+      let target: string | null = named?.dataset.track ?? null;
+      if (!target && !NAMED_ONLY.test(path)) {
+        const a = el.closest('a');
+        const href = a?.getAttribute('href');
+        if (href) target = linkTarget(href, window.location.host);
+      }
+      if (target && isClickTarget(target)) post('/api/t/click', { page: clickPage(path), target });
+    };
+    document.addEventListener('click', onClick, { capture: true });
+    return () => document.removeEventListener('click', onClick, { capture: true });
   }, []);
   return null;
 }
