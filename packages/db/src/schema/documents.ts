@@ -63,6 +63,8 @@ export const documents = pgTable(
       .notNull()
       .references(() => user.id, { onDelete: 'restrict' }),
     title: text('title').notNull(),
+    /** Optional summary shown in Document Details (migration 0043). Never written into the PDF. */
+    description: text('description'),
     documentType: text('document_type').notNull().default('agreement'),
     status: documentStatus('status').notNull().default('draft'),
     signingOrderEnabled: boolean('signing_order_enabled').notNull().default(false),
@@ -150,6 +152,8 @@ export const documentRecipients = pgTable(
     authMethod: recipientAuth('auth_method').notNull().default('email_link'),
     /** Display colour index for field placement (spec Part 11 recipient colour coding). */
     colorIndex: integer('color_index').notNull().default(0),
+    /** The saved contact this recipient was chosen from (migration 0042). */
+    contactId: uuid('contact_id'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
@@ -181,6 +185,8 @@ export const documentFields = pgTable(
     required: boolean('required').notNull().default(true),
     label: text('label'),
     options: jsonb('options').$type<string[]>(),
+    /** Set when the PDF was replaced; cleared when the sender saves placements again (0045). */
+    reviewRequired: boolean('review_required').notNull().default(false),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [

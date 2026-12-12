@@ -16,6 +16,8 @@ export function safeNextPath(next: string | null | undefined): string | null {
   if (new RegExp(`^/signature-studio/(design|receipt|checkout)/${UUID}$`, 'i').test(next))
     return next;
   if (next === '/admin') return next;
+  // A signing link whose sender requires recipients to sign in first.
+  if (/^\/sign\/[A-Za-z0-9_-]{43}$/.test(next)) return next;
   return null;
 }
 

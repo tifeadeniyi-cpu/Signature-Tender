@@ -15,7 +15,8 @@
   --color-cream: #f6f0e7;
   --color-rose-gold: #d8af68;
   --color-blush: #f6f0e7;
-  --color-ivory: #fff9f2; /* Warm Ivory */
+  /* Was Warm Ivory (#fff9f2); backgrounds are white across the platform (founder request, Dec 2026). */
+  --color-ivory: #ffffff;
   --color-slate-text: #475569;
   --color-heading: #0d1b33;
   --color-dark-text: #1e293b;
@@ -40,7 +41,7 @@
     -webkit-text-size-adjust: 100%;
   }
   body {
-    background: var(--color-ivory);
+    background: #ffffff;
     color: var(--color-slate-text);
     font-family: var(--font-sans);
   }

@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { createHash } from 'node:crypto';
 import { PDFDocument } from 'pdf-lib';
@@ -20,16 +20,8 @@ export type DocumentStatus = (typeof schema.documentStatus.enumValues)[number];
 export type RecipientRole = (typeof schema.recipientRole.enumValues)[number];
 export type FieldType = (typeof schema.fieldType.enumValues)[number];
 
-export const DOCUMENT_TYPES = [
-  { value: 'agreement', label: 'Agreement' },
-  { value: 'contract', label: 'Contract' },
-  { value: 'nda', label: 'NDA' },
-  { value: 'release', label: 'Release' },
-  { value: 'split_sheet', label: 'Split Sheet' },
-  { value: 'booking', label: 'Booking' },
-  { value: 'employment', label: 'Employment' },
-  { value: 'other', label: 'Other' },
-] as const;
+import { DOCUMENT_TYPES } from './document-types';
+export { DOCUMENT_TYPES };
 const documentTypeValues = DOCUMENT_TYPES.map((d) => d.value) as [string, ...string[]];
 
 export const RECIPIENT_ROLES: {
@@ -91,6 +83,21 @@ export const documentSettingsSchema = z.object({
   allowDownload: z.boolean().default(true),
   allowPrint: z.boolean().default(true),
   requireSignerAuth: z.boolean().default(false),
+  /**
+   * Recipients must sign in to (or create) a Signature Tender account with a verified email that
+   * matches their address before signing. Turns on the sign-in reward for this request only.
+   */
+  requireAccountSignIn: z.boolean().default(false),
+  /** Invitation email subject; empty uses the standard subject. */
+  emailSubject: z
+    .string()
+    .trim()
+    .max(200)
+    .nullable()
+    .default(null)
+    .transform((v) => v || null),
+  /** Who receives the completed document by email. */
+  completionDelivery: z.enum(['all_parties', 'sender_only']).default('all_parties'),
   sendImmediately: z.boolean().default(true),
   reminderEnabled: z.boolean().default(true),
   reminderEveryDays: z.number().int().min(1).max(30).default(3),
@@ -131,6 +138,8 @@ export const recipientInputSchema = z.object({
   role: z.enum(schema.recipientRole.enumValues),
   signingOrder: z.number().int().min(1).max(50),
   authMethod: z.enum(schema.recipientAuth.enumValues).default('email_link'),
+  /** The saved contact this person was picked from, if any. */
+  contactId: z.string().uuid().nullish(),
 });
 
 const fraction = z.number().min(0).max(1);
@@ -351,7 +360,7 @@ export async function getDocument(db: Database, actor: ActorContext, documentId:
 }
 
 /** Documents with an open or completed signing request are frozen; edits would change what was sent. */
-async function assertNotSent(tx: Tx, documentId: string) {
+export async function assertNotSent(tx: Tx, documentId: string) {
   const rows = (await tx.execute(
     sql`select 1 from signing_requests where document_id = ${documentId}::uuid and status not in ('declined','expired','cancelled') limit 1`,
   )) as unknown as unknown[];
@@ -360,7 +369,7 @@ async function assertNotSent(tx: Tx, documentId: string) {
 }
 
 /** Locks the document row for editing; moves it into `preparing` (or back from ready_to_send). */
-async function beginEdit(tx: Tx, documentId: string) {
+export async function beginEdit(tx: Tx, documentId: string) {
   await loadDocument(tx, documentId); // not_found if invisible to this user
   const editable = (await tx.execute(
     sql`select st_can_edit_document(${documentId}::uuid) as ok`,
@@ -409,7 +418,12 @@ export async function saveRecipients(
   db: Database,
   actor: ActorContext,
   documentId: string,
-  input: { signingOrderEnabled: boolean; recipients: z.input<typeof recipientInputSchema>[] },
+  input: {
+    signingOrderEnabled: boolean;
+    recipients: z.input<typeof recipientInputSchema>[];
+    /** Removed recipient id → kept recipient id that takes over their fields. */
+    reassign?: Record<string, string>;
+  },
   limits: { maxSigners: number },
   meta: Meta = {},
 ) {
@@ -432,12 +446,42 @@ export async function saveRecipients(
   }
   await withActor(db, actor, async (tx) => {
     const { workspaceId } = await beginEdit(tx, documentId);
+    // A contact link is kept only for contacts this person can see in this workspace (RLS).
+    const wanted = [...new Set(recipients.map((r) => r.contactId).filter(Boolean))] as string[];
+    const visible = new Set(
+      wanted.length
+        ? (
+            await tx
+              .select({ id: schema.contacts.id })
+              .from(schema.contacts)
+              .where(
+                and(
+                  inArray(schema.contacts.id, wanted),
+                  eq(schema.contacts.workspaceId, workspaceId),
+                ),
+              )
+          ).map((c) => c.id)
+        : [],
+    );
     const existing = await tx
       .select({ id: schema.documentRecipients.id })
       .from(schema.documentRecipients)
       .where(eq(schema.documentRecipients.documentId, documentId));
     const keep = new Set(recipients.map((r) => r.id).filter(Boolean));
     const removed = existing.filter((e) => !keep.has(e.id)).map((e) => e.id);
+    // Fields of a removed person move to the recipient the sender chose (never silently).
+    for (const [from, to] of Object.entries(input.reassign ?? {})) {
+      if (!removed.includes(from) || !keep.has(to)) continue;
+      await tx
+        .update(schema.documentFields)
+        .set({ recipientId: to })
+        .where(
+          and(
+            eq(schema.documentFields.recipientId, from),
+            eq(schema.documentFields.documentId, documentId),
+          ),
+        );
+    }
     for (const id of removed)
       await tx.delete(schema.documentRecipients).where(eq(schema.documentRecipients.id, id));
     // Two passes avoid unique-email clashes when people swap rows.
@@ -460,6 +504,7 @@ export async function saveRecipients(
         signingOrder: input.signingOrderEnabled ? r.signingOrder : 1,
         authMethod: r.authMethod,
         colorIndex: i % 8,
+        contactId: r.contactId && visible.has(r.contactId) ? r.contactId : null,
       };
       if (r.id && existing.some((e) => e.id === r.id)) {
         await tx
@@ -588,7 +633,7 @@ export interface ReadinessIssue {
 export function checkReadiness(data: {
   file: { pageCount: number } | null;
   recipients: { id: string; name: string; role: RecipientRole }[];
-  fields: { recipientId: string; type: FieldType; page: number }[];
+  fields: { recipientId: string; type: FieldType; page: number; reviewRequired?: boolean }[];
   settings: DocumentSettings;
   now?: Date;
 }): ReadinessIssue[] {
@@ -609,6 +654,12 @@ export function checkReadiness(data: {
   }
   if (data.file && data.fields.some((f) => f.page > data.file!.pageCount))
     issues.push({ step: 'fields', message: 'A field is on a page that no longer exists.' });
+  const review = data.fields.filter((f) => f.reviewRequired).length;
+  if (review)
+    issues.push({
+      step: 'fields',
+      message: `${review} field${review === 1 ? '' : 's'} need${review === 1 ? 's' : ''} their placement checked after the document was replaced.`,
+    });
   const now = data.now ?? new Date();
   if (data.settings.expiresAt && new Date(`${data.settings.expiresAt}T23:59:59Z`) <= now)
     issues.push({ step: 'settings', message: 'The expiration date has passed.' });
@@ -705,4 +756,69 @@ export async function readDocumentFile(
     }),
   );
   return { bytes, filename: data.file.originalFilename };
+}
+
+/** Size and page count of each document's latest file, for library lists. RLS-checked. */
+export async function documentFileInfo(
+  db: Database,
+  actor: ActorContext,
+  documentIds: string[],
+): Promise<Record<string, { sizeBytes: number; pageCount: number; filename: string }>> {
+  if (documentIds.length === 0) return {};
+  const rows = await withActor(db, actor, (tx) =>
+    tx
+      .select({
+        documentId: schema.documentFiles.documentId,
+        version: schema.documentFiles.version,
+        sizeBytes: schema.documentFiles.sizeBytes,
+        pageCount: schema.documentFiles.pageCount,
+        filename: schema.documentFiles.originalFilename,
+      })
+      .from(schema.documentFiles)
+      .where(
+        and(
+          inArray(schema.documentFiles.documentId, documentIds),
+          eq(schema.documentFiles.kind, 'original'),
+        ),
+      ),
+  );
+  const out: Record<string, { sizeBytes: number; pageCount: number; filename: string; v: number }> =
+    {};
+  for (const r of rows) {
+    const cur = out[r.documentId];
+    if (!cur || r.version > cur.v)
+      out[r.documentId] = {
+        sizeBytes: r.sizeBytes,
+        pageCount: r.pageCount,
+        filename: r.filename,
+        v: r.version,
+      };
+  }
+  return Object.fromEntries(Object.entries(out).map(([k, { v: _v, ...rest }]) => [k, rest]));
+}
+
+/**
+ * Saves some settings (and optionally the email message) without touching the rest. Used where
+ * one setting appears in two steps (for example "Require recipients to sign in" in Step 1 and
+ * Step 3), so both always show the same stored value.
+ */
+export async function patchDocumentSettings(
+  db: Database,
+  actor: ActorContext,
+  documentId: string,
+  patch: Partial<z.input<typeof documentSettingsSchema>>,
+  emailMessage?: string,
+  meta: Meta = {},
+) {
+  const data = await getDocument(db, actor, documentId);
+  return saveSettings(
+    db,
+    actor,
+    documentId,
+    {
+      settings: { ...data.document.settings, ...patch },
+      emailMessage: emailMessage ?? data.document.emailMessage ?? undefined,
+    },
+    meta,
+  );
 }

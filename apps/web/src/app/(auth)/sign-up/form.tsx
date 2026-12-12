@@ -72,7 +72,7 @@ export function SignUpForm({
               return setError(ref.message);
             }
           }
-          const { error: err } = await authClient.signUp.email({
+          const { data, error: err } = await authClient.signUp.email({
             name: String(fd.get('name')).trim(),
             email,
             password: String(fd.get('password')),
@@ -81,6 +81,12 @@ export function SignUpForm({
           setBusy(false);
           if (err) return setError(err.message || 'Could not create your account.');
           const next = nextFromLocation();
+          // Staging verifies new accounts automatically and signs them in straight away.
+          if (data && 'token' in data && data.token && data.user?.emailVerified) {
+            router.push(next ?? '/onboarding');
+            router.refresh();
+            return;
+          }
           router.push(
             `/verify-email?email=${encodeURIComponent(email)}${next ? `&next=${encodeURIComponent(next)}` : ''}`,
           );

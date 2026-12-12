@@ -235,3 +235,71 @@ export const stripeEvents = pgTable('stripe_events', {
   attempts: integer('attempts').notNull().default(0),
   error: text('error'),
 });
+
+/** Pools of universal Document Credits ($0.01 reference value each). Migration 0044. */
+export const documentCreditPool = pgEnum('document_credit_pool', [
+  'purchased',
+  'subscription',
+  'promotional',
+  'legacy',
+]);
+
+/**
+ * Universal Document Credits ledger. Separate from `credit_ledger`, whose signing credits each pay
+ * for one whole request. Only the billing system writes here.
+ */
+export const documentCreditLedger = pgTable(
+  'document_credit_ledger',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    seq: bigserial('seq', { mode: 'number' }).notNull(),
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'restrict' }),
+    pool: documentCreditPool('pool').notNull(),
+    delta: integer('delta').notNull(),
+    entryType: text('entry_type').notNull(),
+    referenceType: text('reference_type'),
+    referenceId: text('reference_id'),
+    idempotencyKey: text('idempotency_key').notNull(),
+    note: text('note'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex('document_credit_ledger_idem_uq').on(t.idempotencyKey)],
+);
+
+export const signingRewardStatus = pgEnum('signing_reward_status', [
+  'pending',
+  'eligible',
+  'issued',
+  'rejected',
+  'reversed',
+]);
+
+/** Sign-in signing rewards: one row per request, recipient and beneficiary role. */
+export const signingRewardEvents = pgTable(
+  'signing_reward_events',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    requestId: uuid('request_id')
+      .notNull()
+      .references(() => signingRequests.id, { onDelete: 'restrict' }),
+    recipientId: uuid('recipient_id').notNull(),
+    beneficiaryRole: text('beneficiary_role').notNull(),
+    beneficiaryUserId: text('beneficiary_user_id').references(() => user.id, {
+      onDelete: 'set null',
+    }),
+    beneficiaryWorkspaceId: uuid('beneficiary_workspace_id').references(() => workspaces.id, {
+      onDelete: 'restrict',
+    }),
+    credits: integer('credits').notNull(),
+    status: signingRewardStatus('status').notNull(),
+    reason: text('reason'),
+    policyVersion: text('policy_version').notNull(),
+    ledgerEntryId: uuid('ledger_entry_id'),
+    idempotencyKey: text('idempotency_key').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    issuedAt: timestamp('issued_at', { withTimezone: true }),
+  },
+  (t) => [uniqueIndex('signing_reward_events_idem_uq').on(t.idempotencyKey)],
+);

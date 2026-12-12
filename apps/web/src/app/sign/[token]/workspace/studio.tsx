@@ -310,7 +310,10 @@ function Creator({
       <div
         role="tablist"
         aria-label={`How to create your ${label}`}
-        className={cn('grid gap-1 rounded-full bg-blush/60 p-1', tabs.length === 4 ? 'grid-cols-4' : 'grid-cols-3')}
+        className={cn(
+          'grid gap-1 rounded-full bg-blush/60 p-1',
+          tabs.length === 4 ? 'grid-cols-4' : 'grid-cols-3',
+        )}
         onKeyDown={onKeyTabs}
       >
         {tabs.map((t) => (

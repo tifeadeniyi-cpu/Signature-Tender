@@ -67,6 +67,12 @@ export const libraryQuery = z.object({
   sort: z.enum(['activity', 'title', 'sent', 'expires', 'created', 'completed']).catch('activity'),
   dir: z.enum(['asc', 'desc']).catch('desc'),
   page: z.coerce.number().int().min(1).max(10_000).catch(1),
+  /** Documents library (redesign): personal folder, starred only, created by others, stage. */
+  folder: z.string().uuid().optional().catch(undefined),
+  starred: z.coerce.boolean().catch(false),
+  scope: z.enum(['all', 'shared']).catch('all'),
+  stage: z.enum(['any', 'draft', 'awaiting', 'progress', 'completed']).catch('any'),
+  pageSize: z.coerce.number().int().min(5).max(100).optional().catch(undefined),
 });
 export type LibraryQuery = Partial<z.input<typeof libraryQuery>>;
 
@@ -135,6 +141,20 @@ export function libraryWhere(
     conds.push(sql`exists (select 1 from document_recipients r where r.document_id = d.id
                  and lower(r.email) = ${mine})`);
   if (f.recipient === 'sent') conds.push(sql`lr.sent_by = ${actor.userId}`);
+  if (f.folder)
+    conds.push(sql`exists (select 1 from document_user_state s where s.document_id = d.id
+                 and s.user_id = ${actor.userId} and s.folder_id = ${f.folder}::uuid)`);
+  if (f.starred)
+    conds.push(sql`exists (select 1 from document_user_state s where s.document_id = d.id
+                 and s.user_id = ${actor.userId} and s.starred)`);
+  if (f.scope === 'shared') conds.push(sql`d.created_by <> ${actor.userId}`);
+  if (f.stage === 'draft') conds.push(sql`lr.status is null and d.archived_at is null`);
+  if (f.stage === 'awaiting')
+    conds.push(
+      sql`lr.status in ('awaiting_payment','payment_processing','ready_to_dispatch','queued','sent')`,
+    );
+  if (f.stage === 'progress') conds.push(sql`lr.status in ('in_progress','awaiting_approval')`);
+  if (f.stage === 'completed') conds.push(sql`lr.status = 'completed'`);
   if (f.recipient === 'email' && f.rcpt)
     conds.push(sql`exists (select 1 from document_recipients r where r.document_id = d.id
                  and lower(r.email) = ${f.rcpt.toLowerCase()})`);
@@ -178,7 +198,8 @@ export async function searchLibrary(
       created: sql`d.created_at ${dir}`,
       completed: sql`lr.completed_at ${dir} nulls last`,
     }[f.sort];
-    const offset = (f.page - 1) * LIBRARY_PAGE_SIZE;
+    const size = f.pageSize ?? LIBRARY_PAGE_SIZE;
+    const offset = (f.page - 1) * size;
     const rows = (await tx.execute(sql`
       select d.id, d.title, d.document_type, d.status, d.page_count, d.created_by,
         (select u.name from "user" u where u.id = d.created_by) as owner_name,
@@ -193,7 +214,7 @@ export async function searchLibrary(
       ${from}
       where ${where} and ${tabCond}
       order by ${order}, d.id
-      limit ${LIBRARY_PAGE_SIZE} offset ${offset}
+      limit ${size} offset ${offset}
     `)) as unknown as Record<string, unknown>[];
     const total = f.tab === 'all' ? counts.all : counts[f.tab];
     const date = (v: unknown) => (v ? new Date(v as string) : null);
@@ -201,7 +222,7 @@ export async function searchLibrary(
       query: f,
       counts,
       total,
-      pages: Math.max(1, Math.ceil(total / LIBRARY_PAGE_SIZE)),
+      pages: Math.max(1, Math.ceil(total / size)),
       rows: rows.map((r): LibraryRow => ({
         id: r.id as string,
         title: r.title as string,

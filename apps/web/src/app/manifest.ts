@@ -8,7 +8,7 @@ export default function manifest(): MetadataRoute.Manifest {
     description: 'Send documents for electronic signature and pay only when you send.',
     start_url: '/',
     display: 'standalone',
-    background_color: '#FFF9F2',
+    background_color: '#FFFFFF',
     theme_color: '#0D1B33',
     icons: [
       { src: BRAND_ICONS.icon192, sizes: '192x192', type: 'image/png' },

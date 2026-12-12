@@ -8,7 +8,7 @@ export const metadata: Metadata = { robots: { index: false, follow: true } };
 
 export default function AuthLayout({ children }: { children: React.ReactNode }) {
   return (
-    <div className="flex min-h-dvh flex-col items-center justify-center bg-gradient-to-b from-ivory to-blush px-4 py-10">
+    <div className="flex min-h-dvh flex-col items-center justify-center bg-white px-4 py-10">
       <Link href="/" aria-label="Signature Tender home" className="mb-6">
         <Image
           {...BRAND_ASSETS.stacked}

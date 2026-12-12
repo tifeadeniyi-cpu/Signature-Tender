@@ -18,6 +18,13 @@ import { MobileNavigationDrawer, type SidebarCta } from './sidebar';
 import type { NavItem } from './nav';
 import { BRAND_ASSETS } from '@/lib/brand-assets';
 import { switchWorkspace, signOut } from './actions';
+import {
+  ActivityBell,
+  ProductsLauncher,
+  type ActivityItem,
+  type ProductGroup,
+} from './products-launcher';
+import type { SidebarPlan } from './sidebar';
 
 function initials(name: string) {
   return name
@@ -34,6 +41,7 @@ export function Topbar({
   nav,
   cta,
   staffLink = null,
+  v2 = null,
 }: {
   ctx: AppContext;
   supportEmail: string;
@@ -41,12 +49,16 @@ export function Topbar({
   cta: SidebarCta | null;
   /** Shown to platform staff only: the founder sees "Founder admin", other staff "Staff admin". */
   staffLink?: { href: string; label: string } | null;
+  /** Redesigned shell (staging): All Products launcher, activity bell and plan card. */
+  v2?: { products: ProductGroup[]; activity: ActivityItem[]; plan: SidebarPlan | null } | null;
 }) {
   const { user, membership, workspaces } = ctx;
   const canBill = hasPermission(membership.permissions, 'billing.manage');
   return (
-    <header className="sticky top-0 z-30 flex h-16 items-center gap-3 border-b border-border bg-ivory/95 px-4 backdrop-blur sm:px-6">
-      <MobileNavigationDrawer items={nav} cta={cta} />
+    <header
+      className={`sticky top-0 z-30 flex h-16 items-center gap-2 border-b border-border px-4 backdrop-blur sm:gap-3 sm:px-6 ${v2 ? 'bg-white/95' : 'bg-ivory/95'}`}
+    >
+      <MobileNavigationDrawer items={nav} cta={cta} plan={v2?.plan ?? null} />
       <Link
         href="/app"
         className="shrink-0 rounded-lg lg:hidden"
@@ -68,11 +80,19 @@ export function Topbar({
             name="q"
             type="search"
             maxLength={100}
-            placeholder="Search documents, contacts..."
+            placeholder={
+              v2 ? 'Search documents, tools, or templates...' : 'Search documents, contacts...'
+            }
             className="h-10 w-full rounded-lg border border-border bg-white pl-9 pr-3 text-sm text-dark-text placeholder:text-slate-text focus:border-primary-hover focus:outline-none focus:ring-2 focus:ring-gold/50"
           />
         </div>
       </form>
+      {v2 ? (
+        <>
+          <ProductsLauncher groups={v2.products} />
+          <ActivityBell items={v2.activity} />
+        </>
+      ) : null}
       <a
         href={`mailto:${supportEmail}`}
         className="flex size-10 items-center justify-center rounded-lg text-primary hover:bg-primary-surface"

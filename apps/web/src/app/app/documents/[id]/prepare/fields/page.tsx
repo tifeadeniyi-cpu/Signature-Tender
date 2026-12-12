@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { Users } from 'lucide-react';
 import { loadPreparation } from '@/lib/documents';
 import { PrepareHeader } from '@/components/documents/prepare-header';
-import { EmptyState } from '@/components/ui/feedback';
+import { Alert, EmptyState } from '@/components/ui/feedback';
 import { buttonClass } from '@/components/ui/button';
 import { signatureBlockSettings, documentSettingsSchema } from '@st/core';
 import { FieldEditor } from './field-editor';
@@ -14,6 +14,8 @@ export default async function FieldsStep({ params }: { params: Promise<{ id: str
   const { id } = await params;
   const data = await loadPreparation(id);
   const fillable = data.recipients.filter((r) => r.role === 'signer' || r.role === 'approver');
+  const review = data.fields.filter((f) => f.reviewRequired);
+  const reviewPages = [...new Set(review.map((f) => f.page))].sort((a, b) => a - b);
   return (
     <>
       <PrepareHeader
@@ -23,6 +25,15 @@ export default async function FieldsStep({ params }: { params: Promise<{ id: str
         step="fields"
         canEdit={data.canEdit}
       />
+      {review.length ? (
+        <div data-testid="fields-review">
+          <Alert tone="warning" className="mb-4">
+            The document was replaced. Check the {review.length} field
+            {review.length === 1 ? '' : 's'} on page{reviewPages.length === 1 ? '' : 's'}{' '}
+            {reviewPages.join(', ')}, move any that are out of place, then save to confirm.
+          </Alert>
+        </div>
+      ) : null}
       {fillable.length === 0 ? (
         <EmptyState
           icon={<Users className="size-5" />}

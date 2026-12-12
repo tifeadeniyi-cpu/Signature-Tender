@@ -13,11 +13,14 @@ export function UploadForm({
   maxMb,
   types,
   selfSign = false,
+  nextQuery = '',
 }: {
   maxMb: number;
   types: { value: string; label: string }[];
   /** "Sign it yourself": adds you as the only signer and goes straight to placing fields. */
   selfSign?: boolean;
+  /** Appended to the signers step address (for example a contact to prefill). */
+  nextQuery?: string;
 }) {
   const router = useRouter();
   const input = useRef<HTMLInputElement>(null);
@@ -53,7 +56,9 @@ export function UploadForm({
       });
       const body = (await res.json().catch(() => ({}))) as { id?: string; error?: string };
       if (!res.ok || !body.id) throw new Error(body.error ?? 'Upload failed. Please try again.');
-      router.push(`/app/documents/${body.id}/prepare/${selfSign ? 'fields' : 'signers'}`);
+      router.push(
+        `/app/documents/${body.id}/prepare/${selfSign ? 'fields' : `signers${nextQuery}`}`,
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Upload failed. Please try again.');
       setBusy(false);

@@ -1,15 +1,29 @@
-import { RECIPIENT_ROLES, getConfigValue } from '@st/core';
-import { db } from '@/lib/db';
+import { redirect } from 'next/navigation';
+import { appV2Enabled } from '@/lib/app-v2';
 import { loadPreparation } from '@/lib/documents';
 import { PrepareHeader } from '@/components/documents/prepare-header';
 import { SignersEditor } from './signers-editor';
+import { signersEditorProps } from './editor-props';
 
 export const metadata = { title: 'Signers' };
 
-export default async function SignersStep({ params }: { params: Promise<{ id: string }> }) {
+export default async function SignersStep({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ contact?: string; email?: string }>;
+}) {
   const { id } = await params;
+  const sp = await searchParams;
+  // In the Send for Signature pop-up, recipients are part of Step 1 (Prepare Document).
+  if (await appV2Enabled()) {
+    const q = new URLSearchParams(
+      Object.entries(sp).filter((e): e is [string, string] => typeof e[1] === 'string'),
+    ).toString();
+    redirect(`/app/documents/${id}/prepare/document${q ? `?${q}` : ''}`);
+  }
   const data = await loadPreparation(id);
-  const maxSigners = await getConfigValue(db(), 'limits.max_signers_per_request', 5);
   return (
     <>
       <PrepareHeader
@@ -19,27 +33,7 @@ export default async function SignersStep({ params }: { params: Promise<{ id: st
         step="signers"
         canEdit={data.canEdit}
       />
-      <SignersEditor
-        documentId={id}
-        disabled={!data.canEdit}
-        maxSigners={maxSigners}
-        roles={RECIPIENT_ROLES}
-        initialOrderEnabled={data.document.signingOrderEnabled}
-        initial={data.recipients.map((r) => ({
-          id: r.id,
-          name: r.name,
-          email: r.email,
-          role: r.role,
-          signingOrder: r.signingOrder,
-          authMethod: r.authMethod,
-        }))}
-        fieldCounts={Object.fromEntries(
-          data.recipients.map((r) => [
-            r.id,
-            data.fields.filter((f) => f.recipientId === r.id).length,
-          ]),
-        )}
-      />
+      <SignersEditor {...await signersEditorProps(id, data, sp)} />
     </>
   );
 }

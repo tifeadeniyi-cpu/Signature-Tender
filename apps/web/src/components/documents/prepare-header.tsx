@@ -3,8 +3,9 @@ import { Alert } from '@/components/ui/feedback';
 import { Stepper, type StepKey } from './stepper';
 import { StatusBadge } from './status-badge';
 import type { DocumentStatus } from '@st/core';
+import { appV2Enabled } from '@/lib/app-v2';
 
-export function PrepareHeader({
+export async function PrepareHeader({
   documentId,
   title,
   status,
@@ -17,6 +18,22 @@ export function PrepareHeader({
   step: StepKey;
   canEdit: boolean;
 }) {
+  const readOnly = !canEdit ? (
+    <Alert tone="info" className="mb-4">
+      You can view this document, but your role does not allow you to change it.
+    </Alert>
+  ) : null;
+  // In the Send for Signature pop-up the title and tracker live in the pop-up header.
+  if (await appV2Enabled())
+    return (
+      <>
+        <p className="mb-4 flex items-center gap-3 text-sm text-slate-text">
+          <span className="truncate font-semibold text-heading">{title}</span>
+          <StatusBadge status={status} />
+        </p>
+        {readOnly}
+      </>
+    );
   return (
     <>
       <PageHeader title={title} actions={<StatusBadge status={status} />} />

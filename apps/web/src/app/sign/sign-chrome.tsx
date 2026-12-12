@@ -97,7 +97,7 @@ function Wave({ className, flip }: { className?: string; flip?: boolean }) {
       aria-hidden
     >
       <path d="M0 30 C 360 70, 900 -10, 1440 28 L1440 60 L0 60 Z" fill="#d8af68" />
-      <path d="M0 40 C 420 72, 960 8, 1440 40 L1440 60 L0 60 Z" fill="#fff9f2" />
+      <path d="M0 40 C 420 72, 960 8, 1440 40 L1440 60 L0 60 Z" fill="#ffffff" />
     </svg>
   );
 }

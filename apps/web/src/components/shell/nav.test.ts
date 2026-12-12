@@ -6,6 +6,7 @@ describe('primary navigation', () => {
     expect(NAV_ITEMS.map((n) => n.label)).toEqual([
       'Dashboard',
       'Documents',
+      'Document Tools',
       'Signature Studio',
       'Templates',
       'Contacts',
@@ -79,6 +80,7 @@ describe('primary navigation', () => {
     const owner = visibleNav(
       [
         'documents.view_all',
+        'documents.create',
         'templates.view',
         'contacts.view',
         'team.view',
@@ -87,9 +89,25 @@ describe('primary navigation', () => {
       ],
       true,
       true,
+      undefined,
+      true,
     );
     expect(owner).toHaveLength(NAV_ITEMS.length);
     expect(visibleNav([], false, false).map((n) => n.label)).not.toContain('Refer & Earn');
     expect(visibleNav([], false, true).map((n) => n.label)).toContain('Refer & Earn');
+  });
+
+  it('shows Document Tools only while switched on, to people who can create documents', () => {
+    const creator = ['documents.create'];
+    expect(visibleNav(creator).map((n) => n.label)).not.toContain('Document Tools');
+    expect(visibleNav(creator, false, false, undefined, true).map((n) => n.label)).toContain(
+      'Document Tools',
+    );
+    expect(visibleNav([], false, false, undefined, true).map((n) => n.label)).not.toContain(
+      'Document Tools',
+    );
+    expect(isChildActive('/app/tools', null, '/app/tools')).toBe(true);
+    expect(isChildActive('/app/tools', 'organize', '/app/tools?tab=organize')).toBe(true);
+    expect(isChildActive('/app/tools', 'organize', '/app/tools')).toBe(false);
   });
 });

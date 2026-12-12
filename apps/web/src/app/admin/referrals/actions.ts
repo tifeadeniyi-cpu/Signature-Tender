@@ -8,6 +8,7 @@ import {
   reviewReferral,
   saveReferralProgram,
   setReferralLinkStatus,
+  saveSigningRewardPolicy,
 } from '@st/core';
 import { db } from '@/lib/db';
 import { requireAdmin } from '@/lib/session';
@@ -104,5 +105,23 @@ export async function saveProgramAction(_prev: Result, form: FormData): Promise<
       },
     });
     return 'Program saved. New amounts apply to rewards issued from now on.';
+  });
+}
+
+export async function saveRewardPolicyAction(_prev: Result, form: FormData): Promise<Result> {
+  const { user: staff } = await requireAdmin('operations.manage', 'referrals');
+  const n = (k: string) => Number(form.get(k));
+  return run(async () => {
+    await saveSigningRewardPolicy(db(), staff.id, {
+      enabled: form.get('enabled') === 'on',
+      version: String(form.get('version') ?? '').trim() || undefined,
+      requesterCredits: n('requesterCredits'),
+      recipientCredits: n('recipientCredits'),
+      eligibleRoles: form.getAll('eligibleRoles').map(String),
+      maxRecipientsPerRequest: n('maxRecipientsPerRequest'),
+      maxRecipientRewardsPer30Days: n('maxRecipientRewardsPer30Days'),
+      maxRequesterCreditsPer30Days: n('maxRequesterCreditsPer30Days'),
+    });
+    return 'Reward policy saved. Rewards already issued do not change.';
   });
 }

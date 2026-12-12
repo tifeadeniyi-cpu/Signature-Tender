@@ -59,6 +59,7 @@ import {
   restoreOnCancel,
 } from './billing';
 import { enqueueCompletionNotifications } from './notifications';
+import { fulfillSigningRewards } from './signing-rewards';
 
 type Meta = {
   ipAddress?: string | null;
@@ -108,6 +109,10 @@ export interface Invitation {
   email: string;
   token: string;
   kind: 'sign' | 'completed_copy';
+  /** The sender's subject line for the invitation, when they set one. */
+  emailSubject?: string | null;
+  /** The recipient must sign in to a Signature Tender account with this email to sign. */
+  requireAccountSignIn?: boolean;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -252,6 +257,21 @@ async function assignTokens(
   kind: Invitation['kind'],
 ): Promise<Invitation[]> {
   const out: Invitation[] = [];
+  const opts = new Map<string, { emailSubject: string | null; requireAccountSignIn: boolean }>();
+  for (const rid of new Set(recipients.map((r) => r.requestId))) {
+    const [req] = await tx
+      .select({ settings: schema.signingRequests.settings })
+      .from(schema.signingRequests)
+      .where(eq(schema.signingRequests.id, rid));
+    const st = (req?.settings ?? {}) as {
+      emailSubject?: string | null;
+      requireAccountSignIn?: boolean;
+    };
+    opts.set(rid, {
+      emailSubject: st.emailSubject ?? null,
+      requireAccountSignIn: Boolean(st.requireAccountSignIn),
+    });
+  }
   for (const r of recipients) {
     const token = newSecret();
     await tx
@@ -264,7 +284,14 @@ async function assignTokens(
         ...(kind === 'sign' ? { status: 'notified' as const, notifiedAt: new Date() } : {}),
       })
       .where(eq(schema.requestRecipients.id, r.id));
-    out.push({ recipientId: r.id, name: r.name, email: r.email, token, kind });
+    out.push({
+      recipientId: r.id,
+      name: r.name,
+      email: r.email,
+      token,
+      kind,
+      ...opts.get(r.requestId),
+    });
   }
   return out;
 }
@@ -489,10 +516,18 @@ export async function sendForSignature(
               ? 'email_code'
               : r.authMethod,
           colorIndex: r.colorIndex,
+          contactId: r.contactId,
         })
         .returning();
       idMap.set(r.id, row!.id);
       inserted.push(row!);
+    }
+    // Contact activity for linked recipients the sender can see (others are skipped quietly).
+    for (const r of recipients.filter((r) => r.contactId)) {
+      await tx.execute(sql`
+        insert into contact_activity (contact_id, actor_user_id, event, related_type, related_id, detail)
+        select c.id, ${actor.userId}, 'signing_invitation_sent', 'signing_request', ${requestId}, ${doc.title}
+        from contacts c where c.id = ${r.contactId}::uuid`);
     }
     // Mark matching address book entries as recently used (never grants them anything).
     await tx.execute(
@@ -951,6 +986,8 @@ export interface SignerView {
   emailMessage: string | null;
   allowDownload: boolean;
   allowPrint: boolean;
+  /** The sender requires a signed-in Signature Tender account whose verified email matches. */
+  requireAccountSignIn: boolean;
   disclosure: { version: string; text: string };
   canDownloadSigned: boolean;
   /** When this recipient completed their part, if they have. */
@@ -1000,6 +1037,7 @@ function toView(
     emailMessage: request.emailMessage,
     allowDownload: settings.allowDownload,
     allowPrint: settings.allowPrint,
+    requireAccountSignIn: settings.requireAccountSignIn,
     disclosure: { version: request.disclosureVersion, text: request.disclosureText },
     canDownloadSigned:
       request.status === 'completed' && settings.allowDownload && Boolean(request.signedFileId),
@@ -2109,7 +2147,7 @@ export async function finalizeRequest(
     await storage.put(certKey, cert, 'application/pdf');
 
     const safeTitle = req.title.replace(/[^\w.\- ]+/g, '_').slice(0, 120) || 'document';
-    return await run(async (tx) => {
+    const done = await run(async (tx) => {
       const [locked] = await tx
         .select()
         .from(schema.signingRequests)
@@ -2222,6 +2260,12 @@ export async function finalizeRequest(
         documentId: req.documentId,
       };
     });
+    // Sign-in rewards are paid only now that the request is completed. A failure here never
+    // undoes completion; the reward can be paid by a later retry (it is idempotent).
+    await fulfillSigningRewards(db, requestId).catch((e: unknown) =>
+      console.error('Signing reward fulfilment failed', requestId, e),
+    );
+    return done;
   } catch (err) {
     if (err instanceof AppError && err.message === 'already_completed')
       return {

@@ -119,6 +119,28 @@ export const contacts = pgTable(
     archivedAt: timestamp('archived_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+    // Contacts v2 (migration 0042).
+    firstName: text('first_name'),
+    lastName: text('last_name'),
+    department: text('department'),
+    address: text('address'),
+    website: text('website'),
+    preferredLanguage: text('preferred_language'),
+    timezone: text('timezone'),
+    preferredMethod: text('preferred_method'),
+    extraEmails: text('extra_emails')
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+    extraPhones: text('extra_phones')
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+    source: text('source').notNull().default('manual'),
+    sourceRecordId: text('source_record_id'),
+    createdBy: text('created_by').references(() => user.id, { onDelete: 'set null' }),
+    updatedBy: text('updated_by').references(() => user.id, { onDelete: 'set null' }),
+    mergedIntoContactId: uuid('merged_into_contact_id'),
   },
   (t) => [
     // Shared contacts are unique per workspace; private ones per owner.
@@ -131,6 +153,118 @@ export const contacts = pgTable(
     check('contacts_name_len', sql`char_length(${t.name}) between 1 and 120`),
   ],
 );
+
+/** External organizations (clients, vendors). Not the customer's own Signature Tender workspace. */
+export const contactOrganizations = pgTable(
+  'contact_organizations',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    ownerUserId: text('owner_user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'restrict' }),
+    name: text('name').notNull(),
+    industry: text('industry'),
+    website: text('website'),
+    email: text('email'),
+    phone: text('phone'),
+    address: text('address'),
+    country: text('country'),
+    notes: text('notes'),
+    archivedAt: timestamp('archived_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex('contact_organizations_name_uq').on(t.workspaceId, sql`lower(${t.name})`)],
+);
+
+export const contactOrganizationLinks = pgTable(
+  'contact_organization_links',
+  {
+    contactId: uuid('contact_id')
+      .notNull()
+      .references(() => contacts.id, { onDelete: 'cascade' }),
+    organizationId: uuid('organization_id')
+      .notNull()
+      .references(() => contactOrganizations.id, { onDelete: 'cascade' }),
+    role: text('role'),
+    isPrimary: boolean('is_primary').notNull().default(false),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.contactId, t.organizationId] })],
+);
+
+export const contactGroups = pgTable('contact_groups', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  workspaceId: uuid('workspace_id')
+    .notNull()
+    .references(() => workspaces.id, { onDelete: 'cascade' }),
+  ownerUserId: text('owner_user_id')
+    .notNull()
+    .references(() => user.id, { onDelete: 'restrict' }),
+  name: text('name').notNull(),
+  description: text('description'),
+  color: text('color'),
+  visibility: contactVisibility('visibility').notNull().default('shared'),
+  archivedAt: timestamp('archived_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const contactGroupMembers = pgTable(
+  'contact_group_members',
+  {
+    groupId: uuid('group_id')
+      .notNull()
+      .references(() => contactGroups.id, { onDelete: 'cascade' }),
+    contactId: uuid('contact_id')
+      .notNull()
+      .references(() => contacts.id, { onDelete: 'cascade' }),
+    addedAt: timestamp('added_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.groupId, t.contactId] })],
+);
+
+export const contactFavorites = pgTable(
+  'contact_favorites',
+  {
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    contactId: uuid('contact_id')
+      .notNull()
+      .references(() => contacts.id, { onDelete: 'cascade' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.contactId] })],
+);
+
+export const contactNotes = pgTable('contact_notes', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  contactId: uuid('contact_id')
+    .notNull()
+    .references(() => contacts.id, { onDelete: 'cascade' }),
+  authorUserId: text('author_user_id')
+    .notNull()
+    .references(() => user.id, { onDelete: 'restrict' }),
+  body: text('body').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const contactActivity = pgTable('contact_activity', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  contactId: uuid('contact_id')
+    .notNull()
+    .references(() => contacts.id, { onDelete: 'cascade' }),
+  actorUserId: text('actor_user_id').references(() => user.id, { onDelete: 'set null' }),
+  event: text('event').notNull(),
+  relatedType: text('related_type'),
+  relatedId: text('related_id'),
+  detail: text('detail'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
 
 export const templateStatus = pgEnum('template_status', ['draft', 'active', 'archived']);
 

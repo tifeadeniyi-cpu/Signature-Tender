@@ -8,6 +8,7 @@ import { Card, CardHeader } from '@/components/ui/card';
 import { Button, buttonClass } from '@/components/ui/button';
 import { FormStatus } from '@/components/ui/form-status';
 import { SignatureDisplayCard } from '@/components/signature-block/display-options';
+import { SignInRequirement, type RewardPreview } from '@/components/documents/sign-in-reward';
 
 const METHODS: { value: DocumentSettings['signingMethod']; label: string; hint: string }[] = [
   {
@@ -37,7 +38,10 @@ export function SettingsForm({
   disabled,
   initial,
   initialMessage,
+  sendPopup,
 }: {
+  /** Send for Signature pop-up (staging): subject, sign-in requirement and completion delivery. */
+  sendPopup?: { reward: RewardPreview; defaultSubject: string };
   nav: SettingsNav;
   disabled: boolean;
   initial: DocumentSettings;
@@ -100,7 +104,11 @@ export function SettingsForm({
             onChange={(v) => set('allowPrint', v)}
           />
           <Toggle
-            label="Require an emailed code before signing"
+            label={
+              sendPopup
+                ? 'Two-step verification: recipients enter a code we email them before signing'
+                : 'Require an emailed code before signing'
+            }
             checked={s.requireSignerAuth}
             onChange={(v) => set('requireSignerAuth', v)}
           />
@@ -112,8 +120,20 @@ export function SettingsForm({
         </div>
       </Card>
       <Card>
-        <CardHeader title="Delivery" />
+        <CardHeader title={sendPopup ? 'Message & delivery' : 'Delivery'} />
         <div className="flex flex-col gap-4">
+          {sendPopup ? (
+            <label className="flex flex-col gap-1 text-sm font-medium text-heading">
+              Email subject
+              <input
+                value={s.emailSubject ?? ''}
+                maxLength={200}
+                placeholder={sendPopup.defaultSubject}
+                onChange={(e) => set('emailSubject', e.target.value || null)}
+                className="h-10 rounded-lg border border-border px-3 font-normal"
+              />
+            </label>
+          ) : null}
           <Toggle
             label="Send reminders to people who have not signed"
             checked={s.reminderEnabled}
@@ -161,8 +181,44 @@ export function SettingsForm({
             />
             <span className="text-xs font-normal">{message.length} / 2000</span>
           </label>
+          {sendPopup ? (
+            <div
+              role="radiogroup"
+              aria-label="When it is completed"
+              className="flex flex-col gap-2"
+            >
+              <p className="text-sm font-medium text-heading">When everyone has signed</p>
+              {(
+                [
+                  ['all_parties', 'Email the signed copy to everyone'],
+                  ['sender_only', 'Email the signed copy to me only'],
+                ] as const
+              ).map(([v, label]) => (
+                <label key={v} className="flex items-center gap-2 text-sm text-heading">
+                  <input
+                    type="radio"
+                    name="completionDelivery"
+                    className="size-4"
+                    checked={s.completionDelivery === v}
+                    onChange={() => set('completionDelivery', v)}
+                  />
+                  {label}
+                </label>
+              ))}
+            </div>
+          ) : null}
         </div>
       </Card>
+      {sendPopup ? (
+        <Card className="lg:col-span-2">
+          <CardHeader title="Recipient sign-in" />
+          <SignInRequirement
+            checked={s.requireAccountSignIn}
+            onChange={(v) => set('requireAccountSignIn', v)}
+            reward={sendPopup.reward}
+          />
+        </Card>
+      ) : null}
       <SignatureDisplayCard
         className="lg:col-span-2"
         format={s.signatureDisplay}
