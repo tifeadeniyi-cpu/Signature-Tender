@@ -32,6 +32,7 @@ import {
   seedBillingDemo,
   type CheckoutFacts,
   type CreditRate,
+  resolveCreditSettings,
 } from '../src';
 import { APP_URL, OWNER_URL } from './env';
 import { makeUser, addMember } from './helpers';
@@ -143,20 +144,44 @@ describe('purchases', () => {
 
   it('rejects quantities below the minimum and members without billing rights', async () => {
     await expect(
-      beginCheckout(db, { userId: owner }, personal, { kind: 'document_credits', credits: 50 }),
+      beginCheckout(db, { userId: owner }, personal, { kind: 'document_credits', credits: 499 }),
     ).rejects.toThrow(/minimum/);
     await expect(
-      beginCheckout(db, { userId: editor }, org, { kind: 'document_credits', credits: 100 }),
+      beginCheckout(db, { userId: editor }, org, { kind: 'document_credits', credits: 500 }),
     ).rejects.toThrow();
     await expect(
-      beginCheckout(db, { userId: finance }, org, { kind: 'document_credits', credits: 100 }),
+      beginCheckout(db, { userId: finance }, org, { kind: 'document_credits', credits: 500 }),
     ).rejects.toThrow();
+  });
+
+  it('sells at the published local price with the same 500-credit minimum', async () => {
+    const ca = await beginCheckout(db, { userId: owner }, personal, {
+      kind: 'document_credits',
+      credits: 500,
+      countryCode: 'CA',
+    });
+    // The workspace's saved billing country wins; with none saved, the shopper's country is used.
+    if (ca.lineItem.currency === 'CAD') expect(ca.lineItem.amountCents).toBe(700);
+    else expect(ca.lineItem).toMatchObject({ currency: 'USD', amountCents: 500 });
+    const gb = await beginCheckout(db, { userId: owner }, personal, {
+      kind: 'document_credits',
+      credits: 1000,
+      countryCode: 'GB',
+    });
+    if (gb.lineItem.currency === 'GBP') expect(gb.lineItem.amountCents).toBe(750);
+    await expect(
+      beginCheckout(db, { userId: owner }, personal, {
+        kind: 'document_credits',
+        credits: 499,
+        countryCode: 'AU',
+      }),
+    ).rejects.toThrow(/minimum/);
   });
 
   it('issues nothing for a failed payment or a mismatched amount', async () => {
     const plan = await beginCheckout(db, { userId: owner }, personal, {
       kind: 'document_credits',
-      credits: 250,
+      credits: 500,
     });
     const sid = `cs_test_fail_${Date.now()}`;
     await attachCheckoutSession(db, { userId: owner }, plan.paymentId, sid);
@@ -242,12 +267,12 @@ describe('redemption', () => {
 
   it('refuses to overspend, including under concurrency', async () => {
     const ws = (await createWorkspace(db, { userId: owner }, { name: 'Race DC' })).id;
-    await buyCredits(ws, owner, 100);
+    await buyCredits(ws, owner, 500);
     const tries = await Promise.allSettled(
       Array.from({ length: 8 }, (_, i) =>
         reserveDocumentCredits(db, { userId: owner }, ws, {
           service: 'merge',
-          credits: 30,
+          credits: 150,
           idempotencyKey: `race-op-${i}`,
         }),
       ),
@@ -258,7 +283,7 @@ describe('redemption', () => {
     );
     if (bad) throw (bad as PromiseRejectedResult).reason;
     expect(tries.filter((t) => t.status === 'fulfilled')).toHaveLength(3);
-    expect((await balance(ws)).totalAvailable).toBe(10);
+    expect((await balance(ws)).totalAvailable).toBe(50);
   });
 });
 
@@ -376,9 +401,19 @@ describe('dashboard and subscriptions', () => {
     expect(usage).toMatchObject({ credits: -10, amountMinor: null, description: 'Merge PDF' });
   });
 
+  it('plans include monthly Document Credits by default', () => {
+    expect(resolveCreditSettings(null).planAllowances).toEqual({
+      starter: 999,
+      business: 2499,
+      team: 4999,
+    });
+    // An explicit admin choice (even none) wins over the default.
+    expect(resolveCreditSettings({ planAllowances: {} }).planAllowances).toEqual({});
+  });
+
   it('grants a configured plan allowance once, expires it next period, keeps purchases', async () => {
     const ws = (await createWorkspace(db, { userId: owner }, { name: 'Sub DC' })).id;
-    await buyCredits(ws, owner, 100);
+    await buyCredits(ws, owner, 500);
     await ownerDb.db.execute(sql`
       insert into app_config (key, value, description) values (${CREDIT_SETTINGS_KEY},
         ${JSON.stringify({ planAllowances: { dc_test_plan: 999 } })}::jsonb, 'test')
@@ -402,7 +437,7 @@ describe('dashboard and subscriptions', () => {
       await grant(k, 'subscription_cycle');
       const b = await balance(ws);
       expect(b.ledger.subscription).toBe(999);
-      expect(b.ledger.purchased).toBe(100);
+      expect(b.ledger.purchased).toBe(500);
       // Spending uses the allowance first.
       const r = await reserveDocumentCredits(db, { userId: owner }, ws, {
         service: 'merge',
@@ -410,6 +445,21 @@ describe('dashboard and subscriptions', () => {
         idempotencyKey: 'sub-first',
       });
       expect(r.plan).toEqual({ subscription: 10 });
+      // An annual invoice grants twelve months of the monthly allowance at once.
+      const start = new Date();
+      const yearEnd = new Date(start.getTime() + 365 * 86_400_000);
+      const annual = await withBillingSystem(db, (tx) =>
+        grantSubscriptionAllowance(tx, {
+          workspaceId: ws,
+          invoiceId: `in_dc_year_${Date.now()}`,
+          planCode: 'dc_test_plan',
+          planName: 'Test',
+          billingReason: 'subscription_cycle',
+          periodStart: start,
+          periodEnd: yearEnd,
+        }),
+      );
+      expect(annual).toBe(999 * 12);
     } finally {
       await ownerDb.db.execute(sql`delete from app_config where key = ${CREDIT_SETTINGS_KEY}`);
     }
@@ -447,9 +497,9 @@ describe('founder admin', () => {
     });
     const plan = await beginCheckout(db, { userId: owner }, personal, {
       kind: 'document_credits',
-      credits: 100,
+      credits: 500,
     });
-    expect(plan.lineItem.amountCents).toBe(100);
+    expect(plan.lineItem.amountCents).toBe(500);
     await ownerDb.db.execute(sql`delete from credit_rate_versions where note = 'not approved'`);
   });
 });

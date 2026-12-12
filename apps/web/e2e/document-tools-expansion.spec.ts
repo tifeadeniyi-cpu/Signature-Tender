@@ -39,7 +39,9 @@ test('document tools expansion: tabs, favorites, credits, continue, redact and A
   await expect(page).toHaveURL(/tab=secure/);
 
   // Favorites are per person and survive a reload.
+  const saved = page.waitForResponse((r) => r.url().endsWith('/api/tools/favorites') && r.ok());
   await page.getByRole('button', { name: 'Add Redact PDF to favorites' }).click();
+  await saved;
   await expect(
     page.getByRole('button', { name: 'Remove Redact PDF from favorites' }),
   ).toBeVisible();
@@ -76,7 +78,7 @@ test('document tools expansion: tabs, favorites, credits, continue, redact and A
 
   // Continue with another tool without uploading again.
   await page.getByRole('button', { name: /Page Numbers/ }).click();
-  await expect(page).toHaveURL(/\/app\/tools\/page-numbers\?session=/);
+  await expect(page).toHaveURL(/\/app\/tools\/page-numbers\?session=/, { timeout: 30_000 });
   await expect(page.getByText(/plan \(watermarked\)\.pdf/)).toBeVisible();
   await expect(page.getByTestId('tool-cost')).toContainText('Balance 90');
   await page.getByRole('button', { name: /Add Page Numbers/ }).click();

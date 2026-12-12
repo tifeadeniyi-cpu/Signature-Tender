@@ -40,6 +40,20 @@ request. They are shown separately ("Signing credits") and are never converted.
   redemption order, aggregate report (no document content, names or emails).
 - Staging demo data (fictional): `APP_ENV=staging DATABASE_URL_OWNER=… pnpm --filter @st/core billing:demo`.
 
+## Founder decisions (2026-12-12)
+
+- **Minimum purchase: $5.00 (500 credits)** in every currency. Packages 500, 1,000, 2,500, 5,000,
+  10,000; custom quantities up to 100,000. Migration 0051 retires the first USD version (kept for
+  past payments) and publishes the new one.
+- **Local currencies allowed.** Published: 100 credits = CA$1.40, £0.75, A$1.55 (rounded from the
+  USD rate; editable in Founder Admin → Document Credits as new versions).
+- **Monthly plan credits: go ahead** with the model formula: Starter 999, Business 2,499, Team 4,999
+  per month. Yearly invoices grant twelve months at once, valid for that year. An explicit admin
+  setting (even "none") overrides these defaults.
+- **Service costs:** new costs to come from the founder.
+- **Refund recovery and credit terms:** draft terms written (Docs: "Signature Tender Document
+  Credits Terms (Draft)"); recovery policy awaiting choice.
+
 ## Decisions that need founder approval before production
 
 1. **Rate activation.** Publish 10 credits = $0.10 in production and switch on

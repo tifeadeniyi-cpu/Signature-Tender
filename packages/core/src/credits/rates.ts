@@ -132,7 +132,9 @@ export const DEFAULT_CREDIT_SETTINGS: CreditSettings = {
       status: 'proposed',
     },
   ],
-  planAllowances: {},
+  // Approved 2026-12-12: monthly Document Credits per plan = monthly USD price in cents
+  // (Starter $9.99 -> 999, Business $24.99 -> 2,499, Team $49.99 -> 4,999). Editable in Founder Admin.
+  planAllowances: { starter: 999, business: 2499, team: 4999 },
   redemptionOrder: ['subscription', 'promotional', 'purchased'],
   purchasedCreditsExpire: false,
 };
@@ -142,7 +144,10 @@ export function resolveCreditSettings(stored: unknown): CreditSettings {
   const order = Array.isArray(s.redemptionOrder)
     ? s.redemptionOrder.filter((p): p is DocPool => DOC_POOLS.includes(p as DocPool))
     : DEFAULT_CREDIT_SETTINGS.redemptionOrder;
-  const allowances: Record<string, number> = {};
+  const allowances: Record<string, number> =
+    s.planAllowances && typeof s.planAllowances === 'object'
+      ? {}
+      : { ...DEFAULT_CREDIT_SETTINGS.planAllowances };
   if (s.planAllowances && typeof s.planAllowances === 'object')
     for (const [k, v] of Object.entries(s.planAllowances))
       if (Number.isInteger(v) && (v as number) >= 0) allowances[k] = v as number;

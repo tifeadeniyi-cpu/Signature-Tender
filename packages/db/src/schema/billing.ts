@@ -295,7 +295,7 @@ export const creditRateVersions = pgTable('credit_rate_versions', {
   currency: text('currency').notNull(),
   /** Price of 100 credits in the currency's minor units (USD: 100 = $1.00). */
   per100Minor: integer('per_100_minor').notNull(),
-  minCredits: integer('min_credits').notNull().default(100),
+  minCredits: integer('min_credits').notNull().default(500),
   maxCredits: integer('max_credits').notNull().default(100000),
   packages: integer('packages').array().notNull(),
   allowCustom: boolean('allow_custom').notNull().default(true),

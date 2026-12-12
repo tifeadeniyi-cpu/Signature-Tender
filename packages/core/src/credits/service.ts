@@ -594,11 +594,21 @@ export async function grantSubscriptionAllowance(
     planCode: string;
     planName: string;
     billingReason: string | null;
+    periodStart?: Date | null;
     periodEnd: Date | null;
   },
 ) {
   const settings = await getCreditSettings(tx);
-  const allowance = settings.planAllowances[f.planCode] ?? 0;
+  const monthly = settings.planAllowances[f.planCode] ?? 0;
+  // Allowances are monthly. An annual invoice grants twelve months at once, valid for that year.
+  const months =
+    f.periodStart && f.periodEnd
+      ? Math.max(
+          1,
+          Math.round((f.periodEnd.getTime() - f.periodStart.getTime()) / (30.44 * 86_400_000)),
+        )
+      : 1;
+  const allowance = monthly * months;
   if (!allowance || !f.periodEnd) return 0;
   await lockDocCredits(tx, f.workspaceId);
   const key = `docsub:${f.invoiceId}`;

@@ -40,12 +40,12 @@ test('individual: rate, purchase confirmed by webhook, history; organization: al
   await expect(page.getByText('No credit usage recorded for this period.')).toBeVisible();
   await expect(page.getByText(/Most Popular|Save \d+%|Best Savings/)).toHaveCount(0);
 
-  // Buy 250 credits from the purchase panel.
+  // Buy 500 credits from the purchase panel.
   const panel = page.getByRole('region', { name: 'Purchase Credits' });
   await page.waitForLoadState('networkidle');
-  await panel.getByText('250 Credits', { exact: true }).click();
-  await expect(panel.getByText('$2.50')).toBeVisible();
-  await panel.getByRole('button', { name: 'Purchase 250 Credits' }).click();
+  await panel.getByText('500 Credits', { exact: true }).click();
+  await expect(panel.getByText('$5.00')).toBeVisible();
+  await panel.getByRole('button', { name: 'Purchase 500 Credits' }).click();
   await expect(
     page.getByRole('heading', { name: 'Test checkout (local Stripe stand-in)' }),
   ).toBeVisible({ timeout: 60_000 });
@@ -54,16 +54,16 @@ test('individual: rate, purchase confirmed by webhook, history; organization: al
     timeout: 60_000,
   });
   await expect(page.getByText('New balance')).toBeVisible({ timeout: 60_000 });
-  await expect(page.getByText(/250 Document Credits have been added/)).toBeVisible();
+  await expect(page.getByText(/500 Document Credits have been added/)).toBeVisible();
 
   await page.goto('/app/billing');
-  await expect(page.getByTestId('credit-balance')).toContainText('250 Credits', {
+  await expect(page.getByTestId('credit-balance')).toContainText('500 Credits', {
     timeout: 60_000,
   });
   await page.getByRole('link', { name: 'Credit History' }).click();
   const row = page.getByRole('row', { name: /Credit Purchase/ });
-  await expect(row).toContainText('+250');
-  await expect(row).toContainText('$2.50');
+  await expect(row).toContainText('+500');
+  await expect(row).toContainText('$5.00');
   await expect(page.getByRole('row', { name: /Credit Purchase/ })).toHaveCount(1);
 
   // Billing settings: switch this account to the organization layout.
@@ -95,7 +95,7 @@ test('individual: rate, purchase confirmed by webhook, history; organization: al
   await expect(dlg.getByText(/Allocation saved: 100 credits/)).toBeVisible({ timeout: 60_000 });
   await page.keyboard.press('Escape');
   await page.goto('/app/billing');
-  await expect(page.getByTestId('credit-balance')).toContainText('250 Credits', {
+  await expect(page.getByTestId('credit-balance')).toContainText('500 Credits', {
     timeout: 60_000,
   });
   await page.getByRole('link', { name: 'Transactions' }).click();

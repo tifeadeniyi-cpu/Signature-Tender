@@ -312,7 +312,7 @@ describe('sign for yourself wizard', () => {
       on conflict (key) do update set value = excluded.value`);
     const plan = await beginCheckout(db, { userId: me }, ws, {
       kind: 'document_credits',
-      credits: 100,
+      credits: 500,
     });
     const sid = `cs_test_wizdc_${Date.now()}`;
     await attachCheckoutSession(db, { userId: me }, plan.paymentId, sid);
@@ -320,7 +320,7 @@ describe('sign for yourself wizard', () => {
       sessionId: sid,
       mode: 'payment',
       paymentStatus: 'paid',
-      amountSubtotal: 100,
+      amountSubtotal: 500,
       currency: 'usd',
       paymentIntentId: `pi_${sid}`,
       invoiceId: null,
@@ -328,7 +328,7 @@ describe('sign for yourself wizard', () => {
       subscriptionId: null,
     });
     const q = await selfSignQuote(db, { userId: me }, ws, { creditsEnabled: true });
-    expect(q.credits).toMatchObject({ cost: 30, available: 100, sufficient: true });
+    expect(q.credits).toMatchObject({ cost: 30, available: 500, sufficient: true });
     expect(q.payPerUse.label).toBe('$0.99');
 
     const { id, revision } = await prepared();
@@ -350,7 +350,7 @@ describe('sign for yourself wizard', () => {
     );
     expect(res.status).toBe('completed');
     const b = await withBillingSystem(db, (tx) => docBalances(tx, ws));
-    expect(b.totalAvailable).toBe(70);
+    expect(b.totalAvailable).toBe(470);
     expect(b.totalReserved).toBe(0);
   });
 });

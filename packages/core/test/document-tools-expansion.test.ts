@@ -427,7 +427,7 @@ describe('sessions, charging and favorites', () => {
       await expect(runTool(db, storage, { userId: owner }, s.id, params, {}, OPTS)).rejects.toThrow(
         /Not enough Document Credits/,
       );
-      await buyCredits(100);
+      await buyCredits(500);
       const before = await balance();
       const r = await runTool(db, storage, { userId: owner }, s.id, params, {}, OPTS);
       expect(r.creditsCharged).toBe(10);

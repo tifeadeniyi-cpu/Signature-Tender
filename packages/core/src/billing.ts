@@ -1568,6 +1568,7 @@ export async function applyInvoice(db: Database, f: InvoiceFacts) {
         planCode: plan.code,
         planName: plan.name,
         billingReason: f.billingReason,
+        periodStart: f.periodStart,
         periodEnd: f.periodEnd,
       });
 

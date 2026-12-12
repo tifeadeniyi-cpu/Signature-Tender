@@ -210,7 +210,7 @@ export function NeedCredits({
   const [buyState, buy, buying] = useActionState(buyDocumentCreditsAction, null);
   const [payState, pay, paying] = useActionState(payOnceToolAction, null);
   const need = quote ? Math.max(0, quote.credits - (quote.balance ?? 0)) : 0;
-  const packs = [100, 250, 500, 1000].filter((p) => p >= need).slice(0, 3);
+  const packs = [500, 1000, 2500, 5000].filter((p) => p >= need).slice(0, 3);
   const [credits, setCredits] = useState(packs[0] ?? 100);
   return (
     <Modal open={open} onClose={onClose} title="Need More Credits?" size="sm">
