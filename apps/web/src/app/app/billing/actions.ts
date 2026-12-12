@@ -58,7 +58,11 @@ async function checkout(input: CheckoutInput, returnPath: string): Promise<Billi
         await linkStripeCustomer(db(), actor, workspaceId, customer);
       }
       const meta = { st_payment_id: plan.paymentId, st_workspace_id: workspaceId };
-      const back = plan.documentId ? `/app/documents/${plan.documentId}` : returnPath;
+      // The Sign for Yourself wizard returns to its own Review & Sign page.
+      const back =
+        plan.documentId && !returnPath.startsWith('/app/sign/')
+          ? `/app/documents/${plan.documentId}`
+          : returnPath;
       const session = await stripe().checkout.sessions.create(
         {
           mode: plan.mode,
@@ -182,8 +186,11 @@ export async function saveCardAction(
 }
 
 /** Opens Stripe Checkout for one request straight away (used right after "Sign it yourself"). */
-export async function startRequestCheckout(requestId: string): Promise<BillingActionState> {
-  return checkout({ kind: 'request', requestId }, '/app/documents');
+export async function startRequestCheckout(
+  requestId: string,
+  returnPath = '/app/documents',
+): Promise<BillingActionState> {
+  return checkout({ kind: 'request', requestId }, returnPath);
 }
 
 export async function payForRequestAction(

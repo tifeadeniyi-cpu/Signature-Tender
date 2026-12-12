@@ -88,7 +88,10 @@ export function SignatureStudio({
   error,
   autoAdvance,
   onAutoAdvance,
+  variant = 'signing',
 }: {
+  /** `prepare`: choosing an appearance before signing (Sign for Yourself), not adopting it. */
+  variant?: 'signing' | 'prepare';
   kind: 'signature' | 'initials';
   name: string;
   fonts: Font[];
@@ -116,6 +119,33 @@ export function SignatureStudio({
   const here = activeField?.id ?? 'none';
   const confirmAll = confirmFor === here;
   const setConfirmAll = (v: boolean) => setConfirmFor(v ? here : null);
+
+  if (adopted && !creating && variant === 'prepare') {
+    return (
+      <section aria-labelledby="studio-title" className="flex flex-col gap-3">
+        <p className="text-sm">Your {label}:</p>
+        <div className="flex h-28 items-center justify-center rounded-xl border border-border bg-white p-3">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={adopted.dataUrl}
+            alt={`Your ${label}`}
+            className="max-h-full max-w-full object-contain"
+          />
+        </div>
+        {error ? <Alert tone="error">{error}</Alert> : null}
+        <p className="flex items-center gap-2 text-sm text-success">
+          <Check className="size-4" aria-hidden /> Applied to your {label} fields.
+        </p>
+        <button
+          type="button"
+          className="self-start text-sm font-semibold text-primary underline-offset-2 hover:underline"
+          onClick={() => setWantCreate(true)}
+        >
+          Change {label}
+        </button>
+      </section>
+    );
+  }
 
   if (adopted && !creating) {
     return (
@@ -207,6 +237,7 @@ export function SignatureStudio({
       purchased={purchased}
       autoAdvance={autoAdvance}
       onAutoAdvance={onAutoAdvance}
+      variant={variant}
     />
   );
 }
@@ -250,7 +281,9 @@ function Creator({
   purchased,
   autoAdvance,
   onAutoAdvance,
+  variant = 'signing',
 }: {
+  variant?: 'signing' | 'prepare';
   kind: 'signature' | 'initials';
   label: string;
   Label: string;
@@ -269,7 +302,9 @@ function Creator({
   const [localError, setLocalError] = useState<string | null>(null);
   const [chosen, setChosen] = useState<string | null>(purchased[0]?.id ?? null);
   const tabs: { id: Method | 'library'; label: string }[] = [
-    ...(purchased.length ? [{ id: 'library' as const, label: 'Mine' }] : []),
+    ...(purchased.length
+      ? [{ id: 'library' as const, label: variant === 'prepare' ? 'Saved' : 'Mine' }]
+      : []),
     { id: 'typed', label: 'Type' },
     { id: 'drawn', label: 'Draw' },
     { id: 'uploaded', label: 'Upload' },
@@ -383,16 +418,25 @@ function Creator({
 
       {localError || error ? <Alert tone="error">{localError || error}</Alert> : null}
       <Button type="button" size="lg" onClick={adopt} loading={busy} className="w-full">
-        Use This {Label === 'Initials' ? 'Initials' : 'Signature'}{' '}
-        <Check className="size-4" aria-hidden />
+        {variant === 'prepare' ? 'Apply' : 'Use This'}{' '}
+        {Label === 'Initials' ? 'Initials' : 'Signature'} <Check className="size-4" aria-hidden />
       </Button>
-      <p className="text-xs">
-        By selecting &ldquo;Use This {Label === 'Initials' ? 'Initials' : 'Signature'}&rdquo;, I
-        agree that this mark is my electronic {label} for this document
-        {hasActiveField ? ', and it will be placed in the selected field' : ''}. It is not applied
-        to any other field unless I choose to.
-      </p>
-      <AutoAdvance value={autoAdvance} onChange={onAutoAdvance} />
+      {variant === 'prepare' ? (
+        <p className="text-xs">
+          This is how your {label} will look in your {label} fields. Nothing is signed until you
+          confirm on Review &amp; Sign.
+        </p>
+      ) : (
+        <>
+          <p className="text-xs">
+            By selecting &ldquo;Use This {Label === 'Initials' ? 'Initials' : 'Signature'}&rdquo;, I
+            agree that this mark is my electronic {label} for this document
+            {hasActiveField ? ', and it will be placed in the selected field' : ''}. It is not
+            applied to any other field unless I choose to.
+          </p>
+          <AutoAdvance value={autoAdvance} onChange={onAutoAdvance} />
+        </>
+      )}
       {onCancel ? (
         <button
           type="button"

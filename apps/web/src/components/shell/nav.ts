@@ -149,7 +149,7 @@ export function navItemsV2(toolChildren: NavChild[]): NavItem[] {
     { href: '/app', label: 'Home', icon: 'home' },
     { href: '/app/documents', label: 'Documents', icon: 'documents', anyOf: VIEW_DOCS },
     {
-      href: '/app/documents/new?self=1',
+      href: '/app/sign',
       label: 'Sign Documents',
       icon: 'sign',
       anyOf: ['documents.create'],
@@ -169,7 +169,7 @@ export function navItemsV2(toolChildren: NavChild[]): NavItem[] {
       href: '/app/billing',
       label: 'Billing & Credits',
       icon: 'billing',
-      anyOf: ['billing.manage'],
+      anyOf: ['billing.manage', 'billing.view', 'documents.create'],
     },
     { href: '/app/signature-studio', label: 'Signature Studio', icon: 'studio', studio: true },
   ];

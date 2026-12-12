@@ -142,6 +142,13 @@ export const DEFAULT_CREDIT_SETTINGS: CreditSettings = {
     },
     { service: 'ocr', label: 'OCR & Scan', category: 'tools', credits: 15, status: 'proposed' },
     {
+      service: 'self-sign',
+      label: 'Sign for Yourself',
+      category: 'signing',
+      credits: 99,
+      status: 'proposed',
+    },
+    {
       service: 'send-for-signature',
       label: 'Send for Signature',
       category: 'signing',

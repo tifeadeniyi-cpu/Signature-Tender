@@ -28,7 +28,11 @@ export default async function CheckoutReturn({
     !status.returnPath.startsWith('//')
       ? status.returnPath
       : null;
-  const backHref = status?.documentId
+  const wizardBack =
+    back && back.startsWith('/app/sign/self/') && !back.startsWith('//') ? back : null;
+  const backHref = wizardBack
+    ? wizardBack
+    : status?.documentId
     ? `/app/documents/${status.documentId}`
     : ownReturn
       ? ownReturn
@@ -44,7 +48,7 @@ export default async function CheckoutReturn({
     status.selfSign &&
     status.documentId &&
     (status.requestStatus === 'sent' || status.requestStatus === 'in_progress');
-  if (selfReady) redirect(`/app/documents/${status.documentId}/sign-now`);
+  if (selfReady) redirect(wizardBack ?? `/app/documents/${status.documentId}/sign-now`);
 
   return (
     <div className="mx-auto max-w-xl py-8">

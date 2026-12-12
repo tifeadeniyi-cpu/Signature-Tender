@@ -59,3 +59,4 @@ export * from './credits/service';
 export * from './credits/dashboard';
 export * from './credits/admin';
 export { seedBillingDemo } from './credits/demo-seed';
+export * from './self-sign/service';

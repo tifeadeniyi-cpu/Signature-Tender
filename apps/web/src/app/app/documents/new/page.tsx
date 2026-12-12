@@ -1,4 +1,6 @@
 import Link from 'next/link';
+import { redirect } from 'next/navigation';
+import { appV2Enabled } from '@/lib/app-v2';
 import { DOCUMENT_TYPES, findDriveConnection, getConfigValue, hasPermission } from '@st/core';
 import { pickerConfig } from '@/lib/integrations';
 import { DriveImport } from './drive-import';
@@ -19,6 +21,8 @@ export default async function NewDocumentPage({
 }) {
   const sp = await searchParams;
   const selfSign = sp.self === '1';
+  // The redesigned Sign for Yourself wizard replaces this page when the new app is on.
+  if (selfSign && (await appV2Enabled())) redirect('/app/sign/self');
   // From Contacts → Send Document: carried to the signers step, which prefills that contact.
   const recipientQuery =
     !selfSign && sp.contact && /^[0-9a-f-]{36}$/i.test(sp.contact)

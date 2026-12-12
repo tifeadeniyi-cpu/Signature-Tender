@@ -392,7 +392,20 @@ export async function hasPaidSelfSign(tx: Tx, requestId: string) {
         eq(schema.payments.status, 'paid'),
       ),
     );
-  return Boolean(p);
+  if (p) return true;
+  // Or paid with Document Credits: a reservation (or redemption) for this request.
+  const [h] = await tx
+    .select({ id: schema.documentCreditHolds.id })
+    .from(schema.documentCreditHolds)
+    .where(
+      and(
+        eq(schema.documentCreditHolds.service, 'self-sign'),
+        eq(schema.documentCreditHolds.referenceType, 'signing_request'),
+        eq(schema.documentCreditHolds.referenceId, requestId),
+        inArray(schema.documentCreditHolds.status, ['reserved', 'consumed']),
+      ),
+    );
+  return Boolean(h);
 }
 
 // ---------------------------------------------------------------------------------------------
