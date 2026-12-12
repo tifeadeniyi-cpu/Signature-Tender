@@ -289,12 +289,23 @@ export async function buyDocumentCreditsAction(
   _prev: BillingActionState,
   form: FormData,
 ): Promise<BillingActionState> {
-  const credits = Number(form.get('credits'));
-  if (!Number.isInteger(credits) || credits <= 0)
-    return { ok: false, message: 'Choose how many credits to buy.' };
+  // A preset sends a number of credits; Custom Amount sends money (minor units). The server
+  // turns either into whole credits and the price, from the published rate.
+  const credits = Number(form.get('credits') || NaN);
+  const amountMinor = Number(form.get('amountMinor') || NaN);
   const raw = String(form.get('returnPath') ?? '');
   const returnPath = raw.startsWith('/app/') && !raw.startsWith('//') ? raw : null;
-  return checkout({ kind: 'document_credits', credits, returnPath }, returnPath ?? '/app/billing');
+  if (Number.isInteger(credits) && credits > 0)
+    return checkout(
+      { kind: 'document_credits', credits, returnPath },
+      returnPath ?? '/app/billing',
+    );
+  if (Number.isInteger(amountMinor) && amountMinor > 0)
+    return checkout(
+      { kind: 'document_credits', amountMinor, returnPath },
+      returnPath ?? '/app/billing',
+    );
+  return { ok: false, message: 'Choose an amount.' };
 }
 
 function fail(err: unknown): BillingActionState {

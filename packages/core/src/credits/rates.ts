@@ -13,8 +13,8 @@ const formatMoney = formatCreditMoney;
 /**
  * Universal Document Credits: sale rate, packages and settings. Pure functions, no database.
  *
- * The U.S. reference rate is 10 credits = $0.10 (1 credit = $0.01). Every package has the same unit
- * price: there are no volume discounts. A credit is prepaid eligibility to use Signature Tender
+ * The U.S. rate is 1 credit = $1.00 (founder pricing workbook, 2026-12-12; earlier versions sold
+ * 10 credits = $0.10). Every package has the same unit price: there are no volume discounts. A credit is prepaid eligibility to use Signature Tender
  * services. It is not money, it cannot be withdrawn, transferred or redeemed for cash.
  */
 
@@ -45,6 +45,26 @@ export interface CreditRate {
   maxCredits: number;
   packages: number[];
   allowCustom: boolean;
+  /** Purchases above this many credits need Founder Admin approval (null = no review step). */
+  reviewAboveCredits?: number | null;
+  effectiveAt?: Date | null;
+}
+
+/** Price of one credit in minor units (USD 10000 per 100 credits -> 100 cents). */
+export function creditPriceMinor(rate: Pick<CreditRate, 'per100Minor'>): number {
+  return rate.per100Minor / 100;
+}
+
+/**
+ * Whole credits a money amount buys, rounding down to whole credits (the published rounding
+ * rule). The amount charged is then exactly priceForCredits(credits).
+ */
+export function creditsForAmount(
+  rate: Pick<CreditRate, 'per100Minor'>,
+  amountMinor: number,
+): number {
+  if (!Number.isFinite(amountMinor) || amountMinor <= 0) return 0;
+  return Math.floor((amountMinor * 100) / rate.per100Minor + 1e-9);
 }
 
 /** Amount for a quantity, in minor units. Exact for USD; other currencies round half up per purchase. */
@@ -56,21 +76,41 @@ export function formatCreditAmount(minor: number, currency: string): string {
   return formatMoney(minor, currency);
 }
 
-/** "10 Credits = $0.10" */
+/** "1 Credit = $1.00" (or "10 Credits = $0.10" for rates below one minor unit per credit). */
 export function rateHeadline(rate: Pick<CreditRate, 'per100Minor' | 'currency'>): string {
+  if (rate.per100Minor >= 100)
+    return `1 Credit = ${formatMoney(priceForCredits(rate, 1), rate.currency)}`;
   return `10 Credits = ${formatMoney(priceForCredits(rate, 10), rate.currency)}`;
 }
 
 /** Why a quantity cannot be bought, or null when it can. */
 export function quantityProblem(rate: CreditRate, credits: number): string | null {
-  if (!Number.isInteger(credits) || credits <= 0) return 'Enter a whole number of credits.';
-  if (credits < rate.minCredits)
-    return `The minimum purchase is ${rate.minCredits.toLocaleString('en-US')} credits.`;
-  if (credits > rate.maxCredits)
-    return `The maximum purchase is ${rate.maxCredits.toLocaleString('en-US')} credits.`;
+  const money = (c: number) =>
+    `${formatMoney(priceForCredits(rate, c), rate.currency)} ${rate.currency}`;
+  if (!Number.isInteger(credits) || credits <= 0) return 'Enter an amount.';
+  if (credits < rate.minCredits) return `Minimum credit purchase is ${money(rate.minCredits)}.`;
+  if (credits > rate.maxCredits) return `The maximum credit purchase is ${money(rate.maxCredits)}.`;
   if (!rate.packages.includes(credits) && !rate.allowCustom)
-    return 'Choose one of the listed credit packages.';
+    return 'Choose one of the listed amounts.';
+  if (rate.reviewAboveCredits && credits > rate.reviewAboveCredits)
+    return `Purchases over ${money(rate.reviewAboveCredits)} need approval. Contact support to arrange a larger purchase.`;
   return null;
+}
+
+/** Why a typed money amount cannot be bought, or null. Validated again on the server. */
+export function amountProblem(rate: CreditRate, raw: string): string | null {
+  const t = raw
+    .trim()
+    .replace(/[,\s]/g, '')
+    .replace(/^(?:[A-Z]{1,3})?[$£€]/, '');
+  if (!t) return 'Enter an amount.';
+  if (!/^\d+(\.\d{1,2})?$/.test(t)) return 'Enter a valid amount, like 25 or 25.00.';
+  const minor = Math.round(Number(t) * 100);
+  if (minor <= 0) return 'Enter an amount greater than zero.';
+  return (
+    quantityProblem(rate, creditsForAmount(rate, minor)) ??
+    (creditsForAmount(rate, minor) < 1 ? 'Enter a larger amount.' : null)
+  );
 }
 
 export function packageOptions(rate: CreditRate) {
@@ -80,10 +120,11 @@ export function packageOptions(rate: CreditRate) {
     .map((credits) => ({ credits, amountMinor: priceForCredits(rate, credits) }));
 }
 
-export type ServiceCategory = 'signing' | 'tools' | 'templates' | 'other';
+export type ServiceCategory = 'signing' | 'tools' | 'ai' | 'templates' | 'other';
 export const CATEGORY_LABEL: Record<ServiceCategory, string> = {
   signing: 'Send for Signature',
   tools: 'Document Tools',
+  ai: 'AI Tools',
   templates: 'Templates & Forms',
   other: 'Other Eligible Services',
 };

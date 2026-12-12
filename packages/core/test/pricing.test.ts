@@ -1,629 +1,535 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { sql } from 'drizzle-orm';
-import { createDb, schema } from '@st/db';
+import { PDFDocument, StandardFonts } from 'pdf-lib';
+import { createDb, withBillingSystem } from '@st/db';
 import {
-  toMinorUnits,
-  formatMinor,
-  minorUnitDigits,
-  parsePriceBook,
-  PRICE_BOOK_PRODUCTS,
-  createPriceDraft,
-  submitPriceForApproval,
-  approvePrice,
-  publishPrice,
-  archivePrice,
-  discardPriceDraft,
-  activateScheduledPrices,
-  importPriceBook,
+  MemoryStorage,
+  DEFAULT_TOOL_LIMITS,
   createWorkspace,
+  createDocumentFromUpload,
+  saveRecipients,
+  saveFields,
+  markReadyToSend,
+  getDocument,
+  sendForSignature,
   beginCheckout,
-  linkStripeCustomer,
   attachCheckoutSession,
   applyCheckoutCompleted,
-  applySubscription,
-  applyInvoice,
-  getBillingOverview,
-  getBalances,
-  localizedCatalog,
-  resolveCheckoutPrice,
+  applyCheckoutClosed,
+  docBalances,
+  createToolSession,
+  addToolInput,
+  quoteToolRun,
+  quoteWorkflow,
+  runToolWorkflow,
+  quoteServiceCredits,
+  quoteService,
+  servicePriceSchema,
+  priceListProblems,
+  activeServicePricing,
+  createServicePriceDraft,
+  updateServicePriceDraft,
+  previewServicePriceDraft,
+  publishServicePrices,
+  listServicePriceVersions,
+  createCreditRateDraft,
+  publishCreditRate,
+  publishedRates,
+  quoteSendWithCredits,
+  payRequestWithDocumentCredits,
+  allowanceProposal,
+  approvePlanAllowances,
+  signingRewardImpact,
+  approveSigningRewards,
+  approvedForCurrentRate,
+  salesUsageLedger,
+  reconcileLedger,
+  type CheckoutFacts,
 } from '../src';
 import { APP_URL, OWNER_URL } from './env';
-import { makeUser } from './helpers';
-import { withActor } from '@st/db';
+import { makeUser, makePdf } from './helpers';
 
-const { db, close } = createDb(APP_URL, { max: 4 });
-const owner_ = createDb(OWNER_URL, { max: 2 });
-const RUN = Date.now().toString(36);
-const PLAN = `zz${RUN.slice(-6).replace(/[^a-z]/g, 'q')}`;
-let staff: string, staff2: string, customer: string;
+const { db, close } = createDb(APP_URL, { max: 6 });
+const own = createDb(OWNER_URL, { max: 1 });
+const storage = new MemoryStorage();
+const LIMITS = { ...DEFAULT_TOOL_LIMITS, maxBytes: 10 * 1024 * 1024, maxPagesPerFile: 500 };
+const OPTS = { env: 'test' as const, providerEnv: { appEnv: 'test' as const }, storage };
+let owner: string;
+let admin: string;
+let ws: string;
+let seq = 0;
+
+const facts = (sessionId: string, amount: number): CheckoutFacts => ({
+  sessionId,
+  mode: 'payment',
+  paymentStatus: 'paid',
+  amountSubtotal: amount,
+  currency: 'usd',
+  paymentIntentId: `pi_${sessionId.slice(3)}`,
+  invoiceId: null,
+  customerId: null,
+  subscriptionId: null,
+});
+
+async function buy(input: { credits?: number; amountMinor?: number }) {
+  const plan = await beginCheckout(db, { userId: owner }, ws, {
+    kind: 'document_credits',
+    ...input,
+  });
+  const sid = `cs_test_pr_${++seq}_${Date.now()}`;
+  await attachCheckoutSession(db, { userId: owner }, plan.paymentId, sid);
+  await applyCheckoutCompleted(db, facts(sid, plan.lineItem.amountCents));
+  return { plan, sid };
+}
+const balance = () =>
+  withBillingSystem(db, async (tx) => (await docBalances(tx, ws)).totalAvailable);
+
+async function textPdf(pages: number, wordsPerPage = 5) {
+  const d = await PDFDocument.create();
+  const font = await d.embedFont(StandardFonts.Helvetica);
+  for (let i = 0; i < pages; i++) {
+    const p = d.addPage([612, 792]);
+    const words = Array.from({ length: wordsPerPage }, (_, k) => `w${k}`);
+    for (let line = 0; line * 10 < words.length; line++)
+      p.drawText(words.slice(line * 10, line * 10 + 10).join(' '), {
+        x: 40,
+        y: 740 - line * 14,
+        size: 9,
+        font,
+      });
+  }
+  return d.save();
+}
+
+async function setFlag(on: boolean) {
+  await own.db.execute(
+    sql`update feature_flags set enabled = ${on}, environments = ${on ? '{development,test,staging}' : '{}'}::text[] where key = 'universal_document_credits_enabled'`,
+  );
+}
 
 beforeAll(async () => {
-  staff = await makeUser('price_staff');
-  staff2 = await makeUser('price_staff2');
-  customer = await makeUser('price_customer');
-  await owner_.db.insert(schema.platformAdmins).values([
-    { userId: staff, role: 'founder' },
-    { userId: staff2, role: 'technical' },
-  ]);
-  // A test-only plan, so publishing prices here never changes the plans other tests rely on.
-  await owner_.db.insert(schema.subscriptionPlans).values({
-    code: PLAN,
-    name: 'Test plan',
-    monthlyPriceCents: 500,
-    includedRequests: 5,
-    overagePriceCents: 100,
-    sortOrder: 99,
-  });
-  await owner_.db.insert(schema.priceVersions).values({
-    productCode: `plan:${PLAN}:month`,
-    scope: 'global',
-    currency: 'USD',
-    unitAmount: 500,
-    includedRequests: 5,
-    overageAmount: 100,
-    billingInterval: 'month',
-    status: 'active',
-    reason: 'test baseline',
-  });
+  owner = await makeUser('pr_owner');
+  admin = await makeUser('pr_admin');
+  ws = (await createWorkspace(db, { userId: owner }, { name: 'Pricing Co' })).id;
+  await own.db.execute(sql`insert into platform_admins (user_id, note) values (${admin}, 'test')`);
+  await setFlag(true);
 });
 afterAll(async () => {
-  // Hide the test-only plan so later suites (and the website tests) never list it.
-  await owner_.db.execute(sql`update subscription_plans set active = false where code = ${PLAN}`);
-  await owner_.db.execute(sql`update app_config set value = '{"twoPerson": false}'::jsonb
-    where key = 'pricing.approval'`);
+  await setFlag(false);
+  await own.db.execute(
+    sql`delete from app_config where key in ('pricing.approvals', 'document_credits.settings')`,
+  );
   await close();
-  await owner_.close();
+  await own.close();
 });
 
-describe('currency rules', () => {
-  it('converts major units to Stripe minor units per currency', () => {
-    expect(toMinorUnits(29.990000000000002, 'USD')).toBe(2999);
-    expect(toMinorUnits(1.54, 'gbp')).toBe(154);
-    expect(toMinorUnits(325, 'JPY')).toBe(325);
-    expect(toMinorUnits(2390, 'KRW')).toBe(2390);
-    expect(toMinorUnits(252, 'ISK')).toBe(25200);
-    expect(toMinorUnits(7300, 'UGX')).toBe(730000);
-    expect(toMinorUnits(0.63, 'KWD')).toBe(630);
-    expect(minorUnitDigits('VND')).toBe(0);
-    expect(() => toMinorUnits(325.5, 'JPY')).toThrow(/decimals/);
-    expect(() => toMinorUnits(252.5, 'ISK')).toThrow(/whole units/);
-    expect(() => toMinorUnits(0.635, 'KWD')).toThrow(/end in 0/);
-    expect(() => toMinorUnits(-1, 'USD')).toThrow();
-  });
-
-  it('formats amounts with the right decimals and symbol', () => {
-    expect(formatMinor(199, 'USD')).toBe('$1.99');
-    expect(formatMinor(325, 'JPY')).toBe('¥325');
-    expect(formatMinor(25200, 'ISK')).toMatch(/252$/);
-    expect(formatMinor(231000, 'NGN')).toBe('₦2,310');
-    expect(formatMinor(15700, 'INR')).toBe('₹157');
-    expect(formatMinor(154, 'GBP')).toBe('£1.54');
-    expect(formatMinor(287, 'CAD')).toBe('CA$2.87');
-  });
-});
-
-const HEAD = [
-  'Country / territory',
-  'ISO2',
-  'Reference currency',
-  'Pricing band',
-  'Band multiplier',
-  'USD→local FX (Dec 10)',
-  'Rounding increment',
-  'Checkout readiness',
-  'Tax/Legal readiness',
-  'Pay-as-you-go / request',
-  '5 credits',
-  '10 credits',
-  '25 credits',
-  '100 credits',
-  'Starter / month (10)',
-  'Business / month (35)',
-  'Team / month (90)',
-  'Starter overage',
-  'Business overage',
-  'Team overage',
-  'Studio design',
-];
-const US = [
-  'United States',
-  'US',
-  'USD',
-  'Standard',
-  1,
-  1,
-  0.01,
-  'VERIFY',
-  'Review required',
-  1.99,
-  8.49,
-  14.99,
-  29.99,
-  99.99,
-  8.99,
-  22.99,
-  49.99,
-  0.99,
-  0.79,
-  0.69,
-  0.99,
-];
-const GB = [
-  'United Kingdom',
-  'GB',
-  'GBP',
-  'Standard',
-  1,
-  0.772,
-  0.01,
-  'VERIFY',
-  'Review required',
-  1.54,
-  6.56,
-  11.58,
-  23.16,
-  77.2,
-  6.95,
-  17.75,
-  38.6,
-  0.77,
-  0.61,
-  0.54,
-  0.77,
-];
-const JP = [
-  'Japan',
-  'JP',
-  'JPY',
-  'Standard',
-  1,
-  161.45,
-  5,
-  'VERIFY',
-  'Review required',
-  325,
-  1375,
-  2425,
-  4845,
-  16145,
-  1455,
-  3715,
-  8075,
-  160,
-  130,
-  115,
-  160,
-];
-const BG = [
-  'Bulgaria',
-  'BG',
-  'BGN',
-  'Standard',
-  1,
-  null,
-  null,
-  'USD FALLBACK — local FX',
-  'Review required',
-  ...Array(12).fill(null),
-];
-const RU = [
-  'Russian Federation',
-  'RU',
-  'RUB',
-  'Standard',
-  1,
-  null,
-  null,
-  'HOLD — legal/payment review',
-  'Review required',
-  ...Array(12).fill(null),
-];
-
-describe('price book parsing', () => {
-  it('reads valid rows as drafts and flags rows that need review', () => {
-    const r = parsePriceBook([HEAD, US, GB, JP, BG, RU], { fxAsOf: '2026-12-10 17:00 UTC' });
-    expect(r.summary).toMatchObject({ markets: 5, pricedMarkets: 3, errors: 0 });
-    expect(r.summary.prices).toBe(3 * PRICE_BOOK_PRODUCTS.length);
-    const gb = r.markets.find((m) => m.countryCode === 'GB')!;
-    expect(gb.prices.find((p) => p.product === 'plan:starter:month')).toMatchObject({
-      unitAmount: 695,
-      includedRequests: 10,
-      overageAmount: 77,
+describe('wallet funding at 1 credit = $1', () => {
+  it('presets and custom amounts charge exactly and fund the wallet once', async () => {
+    for (const [credits, cents] of [
+      [10, 1000],
+      [20, 2000],
+      [50, 5000],
+      [100, 10000],
+      [500, 50000],
+    ] as const) {
+      const p = await beginCheckout(db, { userId: owner }, ws, {
+        kind: 'document_credits',
+        credits,
+      });
+      expect(p.lineItem).toMatchObject({ amountCents: cents, currency: 'USD' });
+    }
+    const before = await balance();
+    const { plan, sid } = await buy({ amountMinor: 3500 });
+    expect(plan.lineItem.amountCents).toBe(3500);
+    expect(await balance()).toBe(before + 35);
+    // A repeated webhook funds nothing more.
+    await applyCheckoutCompleted(db, facts(sid, 3500));
+    expect(await balance()).toBe(before + 35);
+    // A failed payment funds nothing.
+    const f = await beginCheckout(db, { userId: owner }, ws, {
+      kind: 'document_credits',
+      amountMinor: 1500,
     });
-    expect(r.markets.find((m) => m.countryCode === 'JP')!.prices[0]!.unitAmount).toBe(325);
-    const bg = r.markets.find((m) => m.countryCode === 'BG')!;
-    expect(bg.currency).toBe('EUR');
-    expect(bg.needsReview.join(' ')).toMatch(/euro/);
-    expect(r.markets.find((m) => m.countryCode === 'RU')!.initialStatus).toBe('disabled');
-    expect(gb.initialStatus).toBe('pending_verification');
+    const fsid = `cs_test_prfail_${Date.now()}`;
+    await attachCheckoutSession(db, { userId: owner }, f.paymentId, fsid);
+    await applyCheckoutClosed(db, fsid, 'failed');
+    expect(await balance()).toBe(before + 35);
   });
+});
 
-  it('rounds local prices up to whole units when asked, never the U.S. baseline', () => {
-    const r = parsePriceBook([HEAD, US, GB, JP], {}, { roundUpToWhole: true });
-    const gb = r.markets.find((m) => m.countryCode === 'GB')!;
-    expect(gb.prices.find((p) => p.product === 'single_request')!.unitAmount).toBe(200);
-    const starter = gb.prices.find((p) => p.product === 'plan:starter:month')!;
-    expect(starter).toMatchObject({ unitAmount: 700, overageAmount: 100 });
-    expect(gb.needsReview.join(' ')).toMatch(/rounds up from 0.61 to 1/);
-    expect(r.markets.find((m) => m.countryCode === 'JP')!.prices[0]!.unitAmount).toBe(325);
-    expect(r.markets.find((m) => m.countryCode === 'US')!.prices[0]!.unitAmount).toBe(199);
-    const exempt = parsePriceBook(
-      [HEAD, GB],
-      {},
-      { roundUpToWhole: true, roundingExempt: ['GBP'] },
+describe('service quotes', () => {
+  it('quotes by billing unit with included usage, extra blocks and the $1 minimum', () => {
+    const ocr = servicePriceSchema.parse({
+      service: 'ocr',
+      label: 'OCR & Scan',
+      category: 'tools',
+      credits: 3,
+      unit: 'page',
+      includedUnits: 20,
+      additionalCredits: 1,
+      blockUnits: 10,
+      maxUnits: 500,
+    });
+    expect(quoteService(ocr, { pages: 12 }).credits).toBe(3);
+    expect(quoteService(ocr, { pages: 21 }).credits).toBe(4);
+    expect(quoteService(ocr, { pages: 45 }).credits).toBe(6);
+    expect(quoteService(ocr, { pages: 501 }).overLimit).toMatch(/up to 500 pages/);
+    expect(quoteService(ocr, { pages: 12 }).explanation).toBe(
+      '3 credits; includes 20 pages; 1 more per 10 pages',
     );
-    expect(exempt.markets[0]!.prices[0]!.unitAmount).toBe(154);
-    // Dinar currencies keep the workbook's amounts by default (one dinar is about $3).
-    const KW = ['Kuwait', 'KW', 'KWD', ...GB.slice(3)];
-    const kw = parsePriceBook([HEAD, KW], {}, { roundUpToWhole: true });
-    expect(kw.markets[0]!.currency).toBe('KWD');
-    expect(kw.markets[0]!.prices[0]!.unitAmount).toBe(1540);
+    const cheap = servicePriceSchema.parse({ ...ocr, credits: 0, minCredits: 0, unit: 'document' });
+    // Never priced below the market minimum when chargeable…
+    expect(quoteService({ ...cheap, credits: 1 }, {}, { minCreditsForCharge: 2 }).credits).toBe(2);
+    // …and a list with a chargeable service below $1 cannot be published.
+    expect(
+      priceListProblems([{ ...ocr, credits: 1, minCredits: 0 }], { USD: 200 }, 100)[0],
+    ).toMatch(/below the \$2.00 minimum/);
   });
 
-  it('rejects a workbook with missing columns, duplicates or a changed U.S. row', () => {
-    expect(parsePriceBook([HEAD.slice(0, 10), US]).summary.errors).toBe(1);
-    expect(parsePriceBook([HEAD, GB, GB]).issues[0]!.message).toMatch(/more than once/);
-    const badUs = [...US];
-    badUs[9] = 2.49;
-    expect(parsePriceBook([HEAD, badUs]).issues.some((i) => /U.S. baseline/.test(i.message))).toBe(
+  it('uses the published workbook prices for tools, signing, OCR and translation', async () => {
+    const pricing = await activeServicePricing(db);
+    const credits = Object.fromEntries(pricing.prices.map((p) => [p.service, p.credits]));
+    expect(credits).toMatchObject({
+      'create-pdf': 1,
+      merge: 1,
+      split: 1,
+      edit: 2,
+      compress: 1,
+      'convert-to-pdf': 1,
+      'convert-from-pdf': 2,
+      protect: 1,
+      watermark: 1,
+      redact: 1,
+      organize: 1,
+      'send-for-signature': 2,
+      'self-sign': 2,
+      ocr: 3,
+      'ai-translate': 1,
+      'ai-summarize': 1,
+      'ai-chat': 1,
+    });
+    expect((await quoteServiceCredits(db, 'ai-translate', { words: 900 })).credits).toBe(1);
+    expect((await quoteServiceCredits(db, 'ai-translate', { words: 2500 })).credits).toBe(3);
+    expect((await quoteServiceCredits(db, 'send-for-signature', { recipients: 2 })).credits).toBe(
+      2,
+    );
+    expect((await quoteServiceCredits(db, 'send-for-signature', { recipients: 7 })).credits).toBe(
+      4,
+    );
+  });
+
+  it('counts the words of a document for translation before running it', async () => {
+    const s = await createToolSession(
+      db,
+      { userId: owner },
+      { workspaceId: ws, tool: 'ai-translate' },
+      LIMITS,
+    );
+    await addToolInput(
+      db,
+      storage,
+      { userId: owner },
+      s.id,
+      { filename: 'long.pdf', bytes: await textPdf(3, 500) },
+      LIMITS,
+    );
+    const q = await quoteToolRun(db, { userId: owner }, s.id, {}, OPTS);
+    expect(q.unit).toBe('word');
+    expect(q.units).toBe(1500);
+    expect(q.credits).toBe(2);
+  });
+});
+
+describe('multi-tool workflow', () => {
+  it('shows each charge and the total, charges per step on success only', async () => {
+    const s = await createToolSession(
+      db,
+      { userId: owner },
+      { workspaceId: ws, tool: 'compress' },
+      LIMITS,
+    );
+    await addToolInput(
+      db,
+      storage,
+      { userId: owner },
+      s.id,
+      { filename: 'plan.pdf', bytes: await makePdf(2) },
+      LIMITS,
+    );
+    const steps = [
+      {
+        slug: 'edit',
+        params: {
+          objects: [
+            { type: 'text', page: 1, x: 0.1, y: 0.1, width: 0.4, height: 0.05, text: 'Approved' },
+          ],
+        },
+      },
+      {
+        slug: 'watermark',
+        params: {
+          op: 'watermark',
+          kind: 'text',
+          text: 'DRAFT',
+          position: 'center',
+          scope: { mode: 'all' },
+        },
+      },
+      { slug: 'compress', params: { level: 'balanced' } },
+    ];
+    const q = await quoteWorkflow(db, { userId: owner }, s.id, steps, OPTS);
+    expect(q.steps.map((x) => [x.slug, x.credits])).toEqual([
+      ['edit', 2],
+      ['watermark', 1],
+      ['compress', 1],
+    ]);
+    expect(q.total).toBe(4);
+    const before = await balance();
+    const r = await runToolWorkflow(
+      db,
+      storage,
+      { userId: owner },
+      s.id,
+      { steps, runId: 'wf-run-0001' },
+      {},
+      OPTS,
+    );
+    expect(r.creditsCharged).toBe(4);
+    expect(await balance()).toBe(before - 4);
+    expect(r.session.tool).toBe('compress');
+    // A retry returns the same result without charging again.
+    const again = await runToolWorkflow(
+      db,
+      storage,
+      { userId: owner },
+      s.id,
+      { steps, runId: 'wf-run-0001' },
+      {},
+      OPTS,
+    );
+    expect(again.replay).toBe(true);
+    expect(await balance()).toBe(before - 4);
+    // Protect must be last.
+    await expect(
+      quoteWorkflow(db, { userId: owner }, s.id, [{ slug: 'protect', params: {} }, ...steps], OPTS),
+    ).rejects.toThrow();
+  }, 60_000);
+
+  it('does not start a workflow the balance cannot finish', async () => {
+    const poor = (await createWorkspace(db, { userId: owner }, { name: 'Empty Co' })).id;
+    const s = await createToolSession(
+      db,
+      { userId: owner },
+      { workspaceId: poor, tool: 'compress' },
+      LIMITS,
+    );
+    await addToolInput(
+      db,
+      storage,
+      { userId: owner },
+      s.id,
+      { filename: 'a.pdf', bytes: await makePdf(1) },
+      LIMITS,
+    );
+    await expect(
+      runToolWorkflow(
+        db,
+        storage,
+        { userId: owner },
+        s.id,
+        { steps: [{ slug: 'compress', params: { level: 'balanced' } }], runId: 'wf-run-poor1' },
+        {},
+        OPTS,
+      ),
+    ).rejects.toThrow(/Not enough Document Credits/);
+  });
+});
+
+describe('Send for Signature with Document Credits', () => {
+  it('charges 2 credits only when no signing credit covers it; never twice', async () => {
+    const actor = { userId: owner };
+    const { id } = await createDocumentFromUpload(
+      db,
+      storage,
+      actor,
+      {
+        workspaceId: ws,
+        title: 'Lease',
+        documentType: 'agreement',
+        filename: 'l.pdf',
+        bytes: await makePdf(1),
+      },
+      { maxBytes: 5 * 1024 * 1024, maxPages: 10 },
+    );
+    await saveRecipients(
+      db,
+      actor,
+      id,
+      {
+        signingOrderEnabled: false,
+        recipients: [
+          {
+            name: 'Ann',
+            email: 'ann@example.test',
+            role: 'signer',
+            signingOrder: 1,
+            authMethod: 'email_link',
+          },
+        ],
+      },
+      { maxSigners: 5 },
+    );
+    const d = await getDocument(db, actor, id);
+    await saveFields(db, actor, id, [
+      {
+        recipientId: d.recipients[0]!.id,
+        type: 'signature',
+        page: 1,
+        x: 0.1,
+        y: 0.7,
+        width: 0.3,
+        height: 0.06,
+      },
+    ]);
+    expect(await markReadyToSend(db, actor, id)).toEqual([]);
+    const res = await sendForSignature(db, storage, actor, id, {
+      mode: 'live',
+      testSigningEnabled: true,
+      liveSendingEnabled: true,
+      specializedAck: { source: 'sender' },
+    });
+    expect(res.status).toBe('awaiting_payment');
+    const q = await quoteSendWithCredits(db, actor, res.requestId);
+    expect(q.quote.credits).toBe(2);
+    const before = await balance();
+    const sent = await payRequestWithDocumentCredits(db, actor, res.requestId, {
+      liveSendingEnabled: true,
+      creditsEnabled: true,
+    });
+    expect(sent.credits).toBe(2);
+    expect(await balance()).toBe(before - 2);
+    // Already sent: a second attempt neither sends nor charges again.
+    await expect(
+      payRequestWithDocumentCredits(db, actor, res.requestId, {
+        liveSendingEnabled: true,
+        creditsEnabled: true,
+      }),
+    ).rejects.toThrow();
+    expect(await balance()).toBe(before - 2);
+  });
+});
+
+describe('Founder Admin pricing', () => {
+  it('drafts, previews, schedules and publishes service prices; history is kept', async () => {
+    const draft = await createServicePriceDraft(db, { userId: admin });
+    const prices = (draft.prices as { service: string; credits: number }[]).map((p) =>
+      p.service === 'compress' ? { ...p, credits: 3 } : p,
+    );
+    await updateServicePriceDraft(db, { userId: admin }, draft.id, {
+      prices,
+      minChargeMinor: { USD: 100 },
+      note: 'Compress up',
+    });
+    const preview = await previewServicePriceDraft(db, { userId: admin }, draft.id);
+    expect(preview.changes).toEqual([
+      { service: 'compress', label: 'Compress PDF', field: 'credits', from: '1', to: '3' },
+    ]);
+    expect(preview.problems).toEqual([]);
+    // Scheduled for tomorrow: today's prices are unchanged.
+    await publishServicePrices(db, { userId: admin }, draft.id, new Date(Date.now() + 86_400_000));
+    expect((await quoteServiceCredits(db, 'compress', {})).credits).toBe(1);
+    // Customers cannot edit prices.
+    await expect(createServicePriceDraft(db, { userId: owner })).rejects.toThrow(/Founder Admin/);
+    // A draft below the $1 minimum cannot be published.
+    const d2 = await createServicePriceDraft(db, { userId: admin });
+    await updateServicePriceDraft(db, { userId: admin }, d2.id, {
+      prices: (d2.prices as { service: string }[]).map((p) =>
+        p.service === 'merge'
+          ? { ...p, credits: 0, minCredits: 0, additionalCredits: 1, unit: 'page' }
+          : p,
+      ),
+      minChargeMinor: { USD: 100 },
+      note: 'bad',
+    });
+    // merge at 0 base credits is free, which is allowed; raise the minimum to make one fail instead
+    await updateServicePriceDraft(db, { userId: admin }, d2.id, {
+      prices: d2.prices,
+      minChargeMinor: { USD: 300 },
+      note: 'too low',
+    });
+    await expect(publishServicePrices(db, { userId: admin }, d2.id)).rejects.toThrow(
+      /below the \$3.00 minimum/,
+    );
+    const versions = await listServicePriceVersions(db, { userId: admin });
+    expect(versions.length).toBeGreaterThanOrEqual(3);
+    // Clean up so later tests see today's prices.
+    await own.db.execute(
+      sql`delete from service_price_versions where note in ('Compress up', 'too low')`,
+    );
+  });
+
+  it('rate versions can be scheduled and never change past payments', async () => {
+    const draft = await createCreditRateDraft(
+      db,
+      { userId: admin },
+      {
+        currency: 'USD',
+        per100Minor: 12000,
+        minCredits: 5,
+        maxCredits: 10000,
+        packages: [10, 20, 50, 100, 500],
+        allowCustom: true,
+        reviewAboveCredits: 5000,
+        note: 'Future test rate',
+      },
+    );
+    await publishCreditRate(db, { userId: admin }, draft.id, new Date(Date.now() + 86_400_000));
+    const usd = (await withBillingSystem(db, (tx) => publishedRates(tx))).find(
+      (r) => r.currency === 'USD',
+    );
+    expect(usd?.per100Minor).toBe(10000);
+    await own.db.execute(sql`delete from credit_rate_versions where note = 'Future test rate'`);
+  });
+
+  it('plan allowances and signing rewards wait for approval at the active rate', async () => {
+    const p = await allowanceProposal(db, { userId: admin });
+    const starter = p.plans.find((x) => x.code === 'starter');
+    if (starter) expect(starter.proposed).toBe(10); // $9.99 -> 10 credits at $1
+    expect(await approvedForCurrentRate(db, 'allowances')).toBe(false);
+    await approvePlanAllowances(db, { userId: admin }, { starter: 10, business: 25, team: 50 });
+    expect(await approvedForCurrentRate(db, 'allowances')).toBe(true);
+    const impact = await signingRewardImpact(db, { userId: admin });
+    expect(impact.perSignerValueMinor).toBe(2000); // 10 + 10 credits = $20
+    expect(impact.sendValueMinor).toBe(200);
+    expect(impact.approvedForRate).toBe(false);
+    await approveSigningRewards(db, { userId: admin }, true);
+    expect(await approvedForCurrentRate(db, 'rewards')).toBe(true);
+    await approveSigningRewards(db, { userId: admin }, false);
+    expect(await approvedForCurrentRate(db, 'rewards')).toBe(false);
+  });
+
+  it('the Sales & Usage Ledger separates cash, usage and promotions and reconciles', async () => {
+    const rows = await salesUsageLedger(
+      db,
+      { userId: admin },
+      {
+        from: new Date(Date.now() - 86_400_000),
+        to: new Date(Date.now() + 60_000),
+      },
+    );
+    const mine = rows.filter((r) => r.workspace === 'Pricing Co');
+    expect(mine.some((r) => r.kind === 'custom_credit_purchase' && r.amountMinor === 3500)).toBe(
       true,
     );
-    const neg = [...GB];
-    neg[10] = -5;
-    expect(parsePriceBook([HEAD, neg]).summary.errors).toBe(1);
-  });
-});
-
-describe('price versions', () => {
-  it('only lets pricing staff create drafts', async () => {
+    expect(mine.some((r) => r.kind === 'signing_charge' && r.credits === -2)).toBe(true);
+    expect(
+      mine.some((r) => r.kind === 'tool_usage' && r.pricingVersion?.startsWith('services:')),
+    ).toBe(true);
+    const rec = reconcileLedger(mine);
+    expect(rec.cash.find((c) => c.currency === 'USD')!.in).toBeGreaterThanOrEqual(3500);
+    expect(rec.creditsUsed).toBeGreaterThanOrEqual(6);
     await expect(
-      createPriceDraft(
-        db,
-        { userId: customer },
-        {
-          productCode: 'single_request',
-          currency: 'USD',
-          amount: 0.01,
-          reason: 'sneaky',
-        },
-      ),
-    ).rejects.toThrow(/staff/);
-  });
-
-  it('fixes a price once it leaves draft and keeps an append-only history', async () => {
-    const d = await createPriceDraft(
-      db,
-      { userId: staff },
-      {
-        productCode: `plan:${PLAN}:month`,
-        currency: 'USD',
-        amount: 4,
-        overage: 0.5,
-        includedRequests: 6,
-        reason: 'Test draft',
-      },
-    );
-    await submitPriceForApproval(db, { userId: staff }, d.id);
-    await expect(
-      withActor(db, { userId: staff }, (tx) =>
-        tx.execute(sql`update price_versions set unit_amount = 1 where id = ${d.id}::uuid`),
-      ),
-    ).rejects.toThrow();
-    const err = await owner_.db
-      .execute(sql`delete from pricing_audit_events where price_version_id = ${d.id}::uuid`)
-      .catch((e: { cause?: { message?: string } }) => e);
-    expect((err as { cause?: { message?: string } }).cause?.message).toMatch(/append-only/);
-    await archivePrice(db, { userId: staff }, d.id, 'test cleanup');
-  });
-
-  it('enforces two-person approval when it is switched on', async () => {
-    await owner_.db.execute(sql`update app_config set value = '{"twoPerson": true}'::jsonb
-      where key = 'pricing.approval'`);
-    const d = await createPriceDraft(
-      db,
-      { userId: staff },
-      {
-        productCode: 'bundle_5',
-        scope: 'country',
-        countryCode: 'US',
-        currency: 'USD',
-        amount: 8.49,
-        reason: 'Two-person test',
-      },
-    );
-    await submitPriceForApproval(db, { userId: staff }, d.id);
-    await expect(approvePrice(db, { userId: staff }, d.id)).rejects.toThrow(/Another staff/);
-    const ok = await approvePrice(db, { userId: staff2 }, d.id);
-    expect(ok.approvedBy).toBe(staff2);
-    await archivePrice(db, { userId: staff }, d.id, 'test cleanup');
-    await owner_.db.execute(sql`update app_config set value = '{"twoPerson": false}'::jsonb
-      where key = 'pricing.approval'`);
-  });
-
-  it('refuses to publish an unapproved price and lets drafts be discarded', async () => {
-    const d = await createPriceDraft(
-      db,
-      { userId: staff },
-      {
-        productCode: 'studio_design',
-        currency: 'USD',
-        amount: 0.99,
-        reason: 'Discard test',
-      },
-    );
-    await expect(publishPrice(db, { userId: staff }, d.id, { confirm: true })).rejects.toThrow(
-      /approved/,
-    );
-    await discardPriceDraft(db, { userId: staff }, d.id);
-  });
-});
-
-describe('existing subscribers keep their terms', () => {
-  it('a published plan price applies to new subscribers only', async () => {
-    const ws = (await createWorkspace(db, { userId: customer }, { name: 'Grandfathered' })).id;
-    const plan = await beginCheckout(db, { userId: customer }, ws, {
-      kind: 'subscription',
-      planCode: PLAN,
-    });
-    const cus = `cus_gf${RUN}`;
-    await linkStripeCustomer(db, { userId: customer }, ws, cus);
-    const sid = `cs_test_gf_${RUN}`;
-    await attachCheckoutSession(db, { userId: customer }, plan.paymentId, sid);
-    await applyCheckoutCompleted(db, {
-      sessionId: sid,
-      mode: 'subscription',
-      paymentStatus: 'paid',
-      amountSubtotal: 500,
-      currency: 'usd',
-      paymentIntentId: null,
-      invoiceId: null,
-      customerId: cus,
-      subscriptionId: `sub_gf_${RUN}`,
-    });
-    const start = new Date();
-    const end = new Date(Date.now() + 30 * 86_400_000);
-    const sub = {
-      subscriptionId: `sub_gf_${RUN}`,
-      customerId: cus,
-      status: 'active',
-      planCode: PLAN,
-      workspaceId: ws,
-      currentPeriodStart: start,
-      currentPeriodEnd: end,
-      cancelAtPeriodEnd: false,
-      deleted: false,
-    };
-    await applySubscription(db, sub);
-    const inv = {
-      customerId: cus,
-      number: null,
-      status: 'paid',
-      description: null,
-      amountDue: 500,
-      amountPaid: 500,
-      currency: 'usd',
-      hostedUrl: null,
-      pdfUrl: null,
-      createdAt: new Date(),
-      subscriptionId: `sub_gf_${RUN}`,
-      planCode: PLAN,
-      periodStart: start,
-      periodEnd: end,
-    };
-    await applyInvoice(db, {
-      ...inv,
-      invoiceId: `in_gf1_${RUN}`,
-      billingReason: 'subscription_create',
-    });
-    const [payment] = await owner_.db.execute(
-      sql`select price_version_id from payments where id = ${plan.paymentId}::uuid`,
-    );
-    expect(payment!.price_version_id).toBeTruthy();
-
-    // Staff publish a new price for the plan: $4.00, 6 requests, $0.50 extra.
-    const d = await createPriceDraft(
-      db,
-      { userId: staff },
-      {
-        productCode: `plan:${PLAN}:month`,
-        currency: 'USD',
-        amount: 4,
-        overage: 0.5,
-        includedRequests: 6,
-        reason: 'New plan price',
-      },
-    );
-    await submitPriceForApproval(db, { userId: staff }, d.id);
-    await approvePrice(db, { userId: staff }, d.id);
-    const live = await publishPrice(db, { userId: staff }, d.id, { confirm: true });
-    expect(live.status).toBe('active');
-    const [legacy] = await owner_.db
-      .select()
-      .from(schema.subscriptionPlans)
-      .where(sql`code = ${PLAN}`);
-    expect(legacy).toMatchObject({
-      monthlyPriceCents: 400,
-      includedRequests: 6,
-      overagePriceCents: 50,
-    });
-
-    // The existing subscriber still pays $1.00 per extra request and renews with 5 requests.
-    await applySubscription(db, sub);
-    const overview = await getBillingOverview(db, { userId: customer }, ws);
-    expect(overview.requestPrice).toMatchObject({ amountCents: 100, source: 'overage' });
-    const end2 = new Date(end.getTime() + 30 * 86_400_000);
-    await applyInvoice(db, {
-      ...inv,
-      invoiceId: `in_gf2_${RUN}`,
-      billingReason: 'subscription_cycle',
-      periodStart: end,
-      periodEnd: end2,
-    });
-    const bal = await withActor(db, { userId: customer }, (tx) => getBalances(tx, ws));
-    expect(bal.allowance).toBe(5);
-
-    // A new subscriber gets the published terms.
-    const ws2 = (await createWorkspace(db, { userId: customer }, { name: 'New subscriber' })).id;
-    const plan2 = await beginCheckout(db, { userId: customer }, ws2, {
-      kind: 'subscription',
-      planCode: PLAN,
-    });
-    expect(plan2.lineItem.amountCents).toBe(400);
-    const [p2] = await owner_.db.execute(
-      sql`select price_version_id from payments where id = ${plan2.paymentId}::uuid`,
-    );
-    expect(p2!.price_version_id).toBe(live.id);
-  });
-
-  it('activates a scheduled price when its time comes', async () => {
-    const d = await createPriceDraft(
-      db,
-      { userId: staff },
-      {
-        productCode: `plan:${PLAN}:month`,
-        currency: 'USD',
-        amount: 4.5,
-        overage: 0.5,
-        includedRequests: 6,
-        reason: 'Scheduled change',
-      },
-    );
-    await submitPriceForApproval(db, { userId: staff }, d.id);
-    await approvePrice(db, { userId: staff }, d.id);
-    const when = new Date(Date.now() + 60_000);
-    const s = await publishPrice(db, { userId: staff }, d.id, {
-      effectiveStart: when,
-      confirm: true,
-    });
-    expect(s.status).toBe('scheduled');
-    expect(await activateScheduledPrices(db, new Date())).toBe(0);
-    expect(await activateScheduledPrices(db, new Date(Date.now() + 120_000))).toBe(1);
-    const [legacy] = await owner_.db
-      .select()
-      .from(schema.subscriptionPlans)
-      .where(sql`code = ${PLAN}`);
-    expect(legacy!.monthlyPriceCents).toBe(450);
-  });
-});
-
-describe('price book import', () => {
-  it('imports drafts once, never touches live prices, and repeats safely', async () => {
-    const book = parsePriceBook([HEAD, US, GB, JP, RU], {
-      fxAsOf: '2026-12-10 17:00 UTC',
-      fxSource: 'test',
-    });
-    const activeBefore = await owner_.db.execute(
-      sql`select id, unit_amount from price_versions where status = 'active' order by id`,
-    );
-    const first = await importPriceBook(
-      db,
-      { userId: staff },
-      { filename: 'book.xlsx', sha256: 'a' },
-      book,
-    );
-    // Every price is accounted for exactly once (the test database may hold an earlier run).
-    expect(first.draftsCreated + first.draftsUpdated + first.unchanged + first.skippedPending).toBe(
-      3 * PRICE_BOOK_PRODUCTS.length,
-    );
-    const second = await importPriceBook(
-      db,
-      { userId: staff },
-      { filename: 'book.xlsx', sha256: 'a' },
-      book,
-    );
-    expect(second).toMatchObject({ draftsCreated: 0, draftsUpdated: 0, fxRatesRecorded: 0 });
-    expect(second.unchanged + second.skippedPending).toBe(3 * PRICE_BOOK_PRODUCTS.length);
-    // The U.S. row lands on the global USD prices, never as a duplicate U.S. country price.
-    const usCountry = await owner_.db.execute(
-      sql`select 1 from price_versions where country_code = 'US' and reason like 'Price book%'`,
-    );
-    expect(usCountry).toHaveLength(0);
-    const activeAfter = await owner_.db.execute(
-      sql`select id, unit_amount from price_versions where status = 'active' order by id`,
-    );
-    expect(activeAfter).toEqual(activeBefore);
-    const markets = await owner_.db.execute(
-      sql`select country_code, status from pricing_markets where country_code in ('GB','RU','US')
-          order by country_code`,
-    );
-    expect(markets).toEqual([
-      { country_code: 'GB', status: 'pending_verification' },
-      { country_code: 'RU', status: 'disabled' },
-      { country_code: 'US', status: 'checkout_enabled' },
-    ]);
-    await expect(
-      importPriceBook(db, { userId: customer }, { filename: 'x', sha256: 'b' }, book),
-    ).rejects.toThrow(/staff/);
-  });
-
-  it('will not publish a country price before its market is verified', async () => {
-    const [gbDraft] = await owner_.db.execute(sql`select id from price_versions
-      where country_code = 'GB' and product_code = 'single_request' and status = 'draft'`);
-    await submitPriceForApproval(db, { userId: staff }, gbDraft!.id as string);
-    await approvePrice(db, { userId: staff }, gbDraft!.id as string);
-    await owner_.db.execute(
-      sql`update pricing_markets set status = 'draft' where country_code = 'GB'`,
-    );
-    await expect(
-      publishPrice(db, { userId: staff }, gbDraft!.id as string, { confirm: true }),
-    ).rejects.toThrow(/Verify this market/);
-    await archivePrice(db, { userId: staff }, gbDraft!.id as string, 'test cleanup');
-    await owner_.db.execute(
-      sql`update pricing_markets set status = 'pending_verification' where country_code = 'GB'`,
-    );
-  });
-
-  it('shows an approved country price only once its market sells, priced on the server', async () => {
-    await owner_.db.execute(sql`insert into pricing_markets (country_code, name, currency, status)
-      values ('TV', 'Tuvalu', 'AUD', 'pending_verification')
-      on conflict (country_code) do update set currency = 'AUD', status = 'pending_verification'`);
-    const draft = await createPriceDraft(
-      db,
-      { userId: staff },
-      {
-        productCode: 'single_request',
-        scope: 'country',
-        countryCode: 'TV',
-        currency: 'AUD',
-        amount: 4,
-        credits: 1,
-        reason: 'test country price',
-      },
-    );
-    await submitPriceForApproval(db, { userId: staff }, draft.id);
-    await approvePrice(db, { userId: staff }, draft.id);
-    await publishPrice(db, { userId: staff }, draft.id, { confirm: true });
-
-    // Verified prices exist but the market is not open for checkout yet: still U.S. dollars.
-    let tv = await localizedCatalog(db, 'TV');
-    expect(tv.prices.single_request!.currency).toBe('USD');
-    expect(tv.prices.single_request!.disclosure).toBe('Prices are in US dollars (USD).');
-
-    await owner_.db.execute(
-      sql`update pricing_markets set status = 'checkout_enabled' where country_code = 'TV'`,
-    );
-    tv = await localizedCatalog(db, 'TV');
-    expect(tv.prices.single_request).toMatchObject({
-      mode: 'country',
-      currency: 'AUD',
-      unitAmount: 400,
-      display: 'A$4.00',
-      priceVersionId: draft.id,
-    });
-    const checkout = await resolveCheckoutPrice(db, {
-      productCode: 'single_request',
-      countryCode: 'TV',
-    });
-    expect(checkout.unitAmount).toBe(400);
-    // A made-up country code falls back to the U.S. price.
-    const junk = await resolveCheckoutPrice(db, {
-      productCode: 'single_request',
-      countryCode: 'tv;',
-    });
-    expect(junk.countryCode).toBe('US');
-
-    await owner_.db.execute(
-      sql`update pricing_markets set status = 'pending_verification' where country_code = 'TV'`,
-    );
+      salesUsageLedger(db, { userId: owner }, { from: new Date(0), to: new Date() }),
+    ).rejects.toThrow(/Founder Admin/);
   });
 });

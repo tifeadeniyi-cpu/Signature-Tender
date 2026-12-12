@@ -33,6 +33,9 @@ import {
   type CheckoutFacts,
   type CreditRate,
   resolveCreditSettings,
+  creditsForAmount,
+  amountProblem,
+  PRICING_APPROVALS_KEY,
 } from '../src';
 import { APP_URL, OWNER_URL } from './env';
 import { makeUser, addMember } from './helpers';
@@ -44,11 +47,12 @@ let seq = 0;
 const USD: CreditRate = {
   id: 'x',
   currency: 'USD',
-  per100Minor: 100,
-  minCredits: 100,
-  maxCredits: 100000,
-  packages: [100, 250, 500, 1000, 2500, 5000, 10000],
+  per100Minor: 10000,
+  minCredits: 5,
+  maxCredits: 10000,
+  packages: [10, 20, 50, 100, 500],
   allowCustom: true,
+  reviewAboveCredits: 5000,
 };
 
 function facts(
@@ -103,20 +107,33 @@ afterAll(async () => {
 });
 
 describe('credit pricing', () => {
-  it('prices every package at 10 credits = $0.10 with no volume discount', () => {
-    expect(priceForCredits(USD, 10)).toBe(10);
-    expect(priceForCredits(USD, 100)).toBe(100);
-    expect(priceForCredits(USD, 250)).toBe(250);
-    expect(priceForCredits(USD, 500)).toBe(500);
-    expect(priceForCredits(USD, 1000)).toBe(1000);
-    for (const p of packageOptions(USD)) expect(p.amountMinor / p.credits).toBe(1);
-    expect(rateHeadline(USD)).toBe('10 Credits = $0.10');
+  it('prices presets at 1 credit = $1.00 with no volume discount', () => {
+    expect(packageOptions(USD).map((p) => [p.credits, p.amountMinor])).toEqual([
+      [10, 1000],
+      [20, 2000],
+      [50, 5000],
+      [100, 10000],
+      [500, 50000],
+    ]);
+    for (const p of packageOptions(USD)) expect(p.amountMinor / p.credits).toBe(100);
+    expect(rateHeadline(USD)).toBe('1 Credit = $1.00');
   });
-  it('enforces minimum and maximum purchases', () => {
-    expect(quantityProblem(USD, 99)).toMatch(/minimum/);
-    expect(quantityProblem(USD, 100001)).toMatch(/maximum/);
-    expect(quantityProblem({ ...USD, allowCustom: false }, 333)).toMatch(/packages/);
-    expect(quantityProblem(USD, 333)).toBeNull();
+  it('turns custom amounts into whole credits and enforces the limits', () => {
+    expect([500, 1500, 3500, 7500, 25000, 125000].map((a) => creditsForAmount(USD, a))).toEqual([
+      5, 15, 35, 75, 250, 1250,
+    ]);
+    // Rounding rule: whole credits, rounded down; the charge is exactly their price.
+    expect(creditsForAmount(USD, 1599)).toBe(15);
+    expect(quantityProblem(USD, 4)).toBe('Minimum credit purchase is $5.00 USD.');
+    expect(quantityProblem(USD, 10001)).toMatch(/maximum/);
+    expect(quantityProblem(USD, 5001)).toMatch(/need approval/);
+    expect(quantityProblem({ ...USD, allowCustom: false }, 33)).toMatch(/listed amounts/);
+    expect(quantityProblem(USD, 33)).toBeNull();
+    expect(amountProblem(USD, '4.99')).toBe('Minimum credit purchase is $5.00 USD.');
+    expect(amountProblem(USD, 'abc')).toMatch(/valid amount/);
+    expect(amountProblem(USD, '-5')).toMatch(/valid amount/);
+    expect(amountProblem(USD, '0')).toMatch(/greater than zero/);
+    expect(amountProblem(USD, '$1,250')).toBeNull();
   });
   it('plans redemptions in priority order', () => {
     expect(
@@ -132,20 +149,20 @@ describe('credit pricing', () => {
 
 describe('purchases', () => {
   it('computes the amount on the server and issues credits once on verified payment', async () => {
-    const { plan, sid } = await buyCredits(personal, owner, 1000);
-    expect(plan.lineItem).toMatchObject({ amountCents: 1000, currency: 'USD' });
+    const { plan, sid } = await buyCredits(personal, owner, 100);
+    expect(plan.lineItem).toMatchObject({ amountCents: 10000, currency: 'USD' });
     // Duplicate webhook: no second grant.
-    await applyCheckoutCompleted(db, facts(sid, 1000));
+    await applyCheckoutCompleted(db, facts(sid, 10000));
     const b = await balance(personal);
-    expect(b.ledger.purchased).toBe(1000);
+    expect(b.ledger.purchased).toBe(100);
     const status = await getCheckoutStatus(db, { userId: owner }, sid);
-    expect(status?.documentCredits).toEqual({ purchased: 1000, before: 0, after: 1000 });
+    expect(status?.documentCredits).toEqual({ purchased: 100, before: 0, after: 100 });
   });
 
   it('rejects quantities below the minimum and members without billing rights', async () => {
     await expect(
-      beginCheckout(db, { userId: owner }, personal, { kind: 'document_credits', credits: 499 }),
-    ).rejects.toThrow(/minimum/);
+      beginCheckout(db, { userId: owner }, personal, { kind: 'document_credits', credits: 4 }),
+    ).rejects.toThrow(/Minimum/);
     await expect(
       beginCheckout(db, { userId: editor }, org, { kind: 'document_credits', credits: 500 }),
     ).rejects.toThrow();
@@ -154,34 +171,62 @@ describe('purchases', () => {
     ).rejects.toThrow();
   });
 
-  it('sells at the published local price with the same 500-credit minimum', async () => {
-    const ca = await beginCheckout(db, { userId: owner }, personal, {
+  it('sells at the published local price with the same 5-credit minimum', async () => {
+    // A workspace with no saved billing country buys in the shopper's currency.
+    const ca = await beginCheckout(db, { userId: owner }, org, {
       kind: 'document_credits',
-      credits: 500,
+      credits: 10,
       countryCode: 'CA',
     });
-    // The workspace's saved billing country wins; with none saved, the shopper's country is used.
-    if (ca.lineItem.currency === 'CAD') expect(ca.lineItem.amountCents).toBe(700);
-    else expect(ca.lineItem).toMatchObject({ currency: 'USD', amountCents: 500 });
-    const gb = await beginCheckout(db, { userId: owner }, personal, {
+    expect(ca.lineItem).toMatchObject({ currency: 'CAD', amountCents: 1400 });
+    const gb = await beginCheckout(db, { userId: owner }, org, {
       kind: 'document_credits',
-      credits: 1000,
+      amountMinor: 3750,
       countryCode: 'GB',
     });
-    if (gb.lineItem.currency === 'GBP') expect(gb.lineItem.amountCents).toBe(750);
+    expect(gb.lineItem).toMatchObject({ currency: 'GBP', amountCents: 3750 });
+    await expect(
+      beginCheckout(db, { userId: owner }, org, {
+        kind: 'document_credits',
+        amountMinor: 700,
+        countryCode: 'AU',
+      }),
+    ).rejects.toThrow('Minimum credit purchase is A$7.75 AUD.');
+  });
+
+  it('custom amounts: the server sets credits and price; nothing else is trusted', async () => {
+    for (const [amount, credits] of [
+      [500, 5],
+      [1500, 15],
+      [3500, 35],
+      [125000, 1250],
+    ] as const) {
+      const p = await beginCheckout(db, { userId: owner }, personal, {
+        kind: 'document_credits',
+        amountMinor: amount,
+      });
+      expect(p.lineItem).toMatchObject({ amountCents: amount, currency: 'USD' });
+      expect(p.lineItem.name).toContain(`${credits.toLocaleString('en-US')} Document Credits`);
+    }
     await expect(
       beginCheckout(db, { userId: owner }, personal, {
         kind: 'document_credits',
-        credits: 499,
-        countryCode: 'AU',
+        amountMinor: 499,
       }),
-    ).rejects.toThrow(/minimum/);
+    ).rejects.toThrow('Minimum credit purchase is $5.00 USD.');
+    await expect(
+      beginCheckout(db, { userId: owner }, personal, {
+        kind: 'document_credits',
+        amountMinor: 1000,
+        credits: 500,
+      } as never),
+    ).rejects.toThrow();
   });
 
   it('issues nothing for a failed payment or a mismatched amount', async () => {
     const plan = await beginCheckout(db, { userId: owner }, personal, {
       kind: 'document_credits',
-      credits: 500,
+      credits: 50,
     });
     const sid = `cs_test_fail_${Date.now()}`;
     await attachCheckoutSession(db, { userId: owner }, plan.paymentId, sid);
@@ -194,7 +239,7 @@ describe('purchases', () => {
   it('keeps personal and organization credits separate', async () => {
     await buyCredits(org, owner, 5000);
     expect((await balance(org)).ledger.purchased).toBe(5000);
-    expect((await balance(personal)).ledger.purchased).toBe(1000);
+    expect((await balance(personal)).ledger.purchased).toBe(100);
     // A member of another workspace cannot read or spend it.
     await expect(getCreditDashboard(db, { userId: manager }, personal)).rejects.toThrow();
     await expect(
@@ -207,22 +252,22 @@ describe('purchases', () => {
   });
 
   it('a refund removes unused purchased credits with a compensating entry', async () => {
-    const { sid } = await buyCredits(personal, owner, 500);
+    const { sid } = await buyCredits(personal, owner, 50);
     await applyReversal(db, {
       paymentIntentId: `pi_${sid.slice(3)}`,
       kind: 'refund',
-      amountRefunded: 250,
+      amountRefunded: 2500,
     });
     let b = await balance(personal);
-    expect(b.ledger.purchased).toBe(1250);
+    expect(b.ledger.purchased).toBe(125);
     // Same refund event again: no double reversal.
     await applyReversal(db, {
       paymentIntentId: `pi_${sid.slice(3)}`,
       kind: 'refund',
-      amountRefunded: 250,
+      amountRefunded: 2500,
     });
     b = await balance(personal);
-    expect(b.ledger.purchased).toBe(1250);
+    expect(b.ledger.purchased).toBe(125);
     const rows = await withBillingSystem(db, (tx) =>
       tx.execute(
         sql`select count(*)::int as n from document_credit_ledger where workspace_id = ${personal}::uuid and entry_type = 'refund_adjustment'`,
@@ -245,11 +290,11 @@ describe('redemption', () => {
       idempotencyKey: 'merge-op-1',
     });
     expect(again.holdId).toBe(r1.holdId);
-    expect((await balance(personal)).totalAvailable).toBe(1240);
+    expect((await balance(personal)).totalAvailable).toBe(115);
     await redeemDocumentCredits(db, r1.holdId);
     await redeemDocumentCredits(db, r1.holdId);
     const b = await balance(personal);
-    expect(b.ledger.purchased).toBe(1240);
+    expect(b.ledger.purchased).toBe(115);
     expect(b.totalReserved).toBe(0);
   });
 
@@ -259,9 +304,9 @@ describe('redemption', () => {
       credits: 20,
       idempotencyKey: 'compress-fail',
     });
-    expect((await balance(personal)).totalAvailable).toBe(1220);
+    expect((await balance(personal)).totalAvailable).toBe(95);
     await releaseDocumentCredits(db, r.holdId);
-    expect((await balance(personal)).totalAvailable).toBe(1240);
+    expect((await balance(personal)).totalAvailable).toBe(115);
     await expect(redeemDocumentCredits(db, r.holdId)).rejects.toThrow(/released/);
   });
 
@@ -388,8 +433,8 @@ describe('dashboard and subscriptions', () => {
   it('reports real balances, usage and recent transactions; purchases appear once', async () => {
     const d = await getCreditDashboard(db, { userId: owner }, personal);
     expect(d.kind).toBe('individual');
-    expect(d.rate.headline).toBe('10 Credits = $0.10');
-    expect(d.balance.available).toBe(1240);
+    expect(d.rate.headline).toBe('1 Credit = $1.00');
+    expect(d.balance.available).toBe(115);
     expect(d.plan.name).toBe('Pay Per Use');
     expect(d.usage.used).toBe(10);
     expect(d.usage.byCategory).toEqual([
@@ -417,6 +462,25 @@ describe('dashboard and subscriptions', () => {
     await ownerDb.db.execute(sql`
       insert into app_config (key, value, description) values (${CREDIT_SETTINGS_KEY},
         ${JSON.stringify({ planAllowances: { dc_test_plan: 999 } })}::jsonb, 'test')
+      on conflict (key) do update set value = excluded.value`);
+    // Allowances are granted only once approved for the credit rate in force.
+    const pending = await withBillingSystem(db, (tx) =>
+      grantSubscriptionAllowance(tx, {
+        workspaceId: ws,
+        invoiceId: `in_dc_unapproved_${Date.now()}`,
+        planCode: 'dc_test_plan',
+        planName: 'Test',
+        billingReason: 'subscription_create',
+        periodEnd: new Date(Date.now() + 30 * 86_400_000),
+      }),
+    );
+    expect(pending).toBe(0);
+    const [usd] = (await ownerDb.db.execute(
+      sql`select id from credit_rate_versions where currency = 'USD' and status = 'published'`,
+    )) as unknown as { id: string }[];
+    await ownerDb.db.execute(sql`
+      insert into app_config (key, value, description) values (${PRICING_APPROVALS_KEY},
+        ${JSON.stringify({ allowancesRateId: usd!.id })}::jsonb, 'test')
       on conflict (key) do update set value = excluded.value`);
     const end = new Date(Date.now() + 30 * 86_400_000);
     const grant = (invoiceId: string, reason: string) =>
@@ -461,7 +525,9 @@ describe('dashboard and subscriptions', () => {
       );
       expect(annual).toBe(999 * 12);
     } finally {
-      await ownerDb.db.execute(sql`delete from app_config where key = ${CREDIT_SETTINGS_KEY}`);
+      await ownerDb.db.execute(
+        sql`delete from app_config where key in (${CREDIT_SETTINGS_KEY}, ${PRICING_APPROVALS_KEY})`,
+      );
     }
   });
 });
@@ -474,10 +540,10 @@ describe('founder admin', () => {
         { userId: owner },
         {
           currency: 'CAD',
-          per100Minor: 140,
-          minCredits: 100,
-          maxCredits: 100000,
-          packages: [100, 500],
+          per100Minor: 14000,
+          minCredits: 5,
+          maxCredits: 10000,
+          packages: [10, 50],
           allowCustom: false,
           note: 'test',
         },
@@ -490,14 +556,14 @@ describe('founder admin', () => {
   it('an unpublished draft never changes the sale rate', async () => {
     await ownerDb.db.insert(schema.creditRateVersions).values({
       currency: 'USD',
-      per100Minor: 500,
-      packages: [100],
+      per100Minor: 50000,
+      packages: [10],
       status: 'draft',
       note: 'not approved',
     });
     const plan = await beginCheckout(db, { userId: owner }, personal, {
       kind: 'document_credits',
-      credits: 500,
+      credits: 5,
     });
     expect(plan.lineItem.amountCents).toBe(500);
     await ownerDb.db.execute(sql`delete from credit_rate_versions where note = 'not approved'`);
@@ -513,10 +579,9 @@ describe('demo seed', () => {
     const morgan = 'demo-morgan-reed';
     const d = await getCreditDashboard(db, { userId: morgan }, a.organization);
     expect(d.kind).toBe('organization');
-    // 5,000 + 1,000 purchased − 60 last month; 5,000 allowance − 125 this month.
-    expect(d.balance.pools.purchased).toBe(5940);
-    expect(d.balance.pools.subscription).toBe(4875);
-    expect(d.allowance).toMatchObject({ granted: 5000, used: 125, remaining: 4875 });
+    // 500 + 100 purchased − 6 last month − 14 this month; no plan credits until approved.
+    expect(d.balance.pools.purchased).toBe(580);
+    expect(d.balance.pools.subscription).toBe(0);
     expect(d.allocation?.members).toHaveLength(4);
   });
 });

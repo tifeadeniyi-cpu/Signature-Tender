@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { DOCUMENT_TYPES, getSigningRewardPolicy } from '@st/core';
+import { DOCUMENT_TYPES, getEffectiveSigningRewardPolicy } from '@st/core';
 import { appV2Enabled } from '@/lib/app-v2';
 import { db } from '@/lib/db';
 import { Alert } from '@/components/ui/feedback';
@@ -27,7 +27,7 @@ export default async function DocumentStep({
   const data = await loadPreparation(id);
   const { document: doc, file } = data;
   if (await appV2Enabled()) {
-    const policy = await getSigningRewardPolicy(db());
+    const policy = await getEffectiveSigningRewardPolicy(db());
     const review = data.fields.filter((f) => f.reviewRequired).length;
     return (
       <div className="flex flex-col gap-6">
@@ -44,7 +44,10 @@ export default async function DocumentStep({
               {sp.replaced ? 'Document replaced. ' : ''}
               {review} field{review === 1 ? '' : 's'} need{review === 1 ? 's' : ''} their placement
               checked before you can send.{' '}
-              <Link href={`/app/documents/${id}/prepare/fields`} className="font-semibold underline">
+              <Link
+                href={`/app/documents/${id}/prepare/fields`}
+                className="font-semibold underline"
+              >
                 View impacted items
               </Link>
             </Alert>

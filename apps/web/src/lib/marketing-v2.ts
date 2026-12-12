@@ -43,7 +43,7 @@ export const getCreditProposal = cache(async (): Promise<CreditProposal | null> 
     null,
   ).catch(() => null);
   if (!v || !Array.isArray(v.packages)) return null;
-  // The published sale rate is authoritative (10 credits = $0.10): public packages always match
+  // The published sale rate is authoritative (1 credit = $1.00): public packages always match
   // what the purchase page charges.
   const usd = await publicUsdRate(db()).catch(() => null);
   if (!usd) return v;

@@ -7,7 +7,7 @@ import { Card } from '@/components/ui/card';
 import { Button, buttonClass } from '@/components/ui/button';
 import { Alert } from '@/components/ui/feedback';
 import { payForRequestAction } from '@/app/app/billing/actions';
-import { sendWithCreditAction } from '../actions';
+import { sendWithCreditAction, sendWithDocumentCreditsAction } from '../actions';
 
 /** Shown while a real request waits for payment. Sending happens only after Stripe confirms. */
 export function PaymentCard({
@@ -21,7 +21,10 @@ export function PaymentCard({
   liveOn,
   cancelled,
   selfSign = false,
+  docCredits = null,
 }: {
+  /** Pay with Document Credits instead (when no signing credit is left). */
+  docCredits?: { credits: number; explanation: string; available: number } | null;
   /** "Sign it yourself": a flat price for this document; credits are not used. */
   selfSign?: boolean;
   documentId: string;
@@ -40,6 +43,13 @@ export function PaymentCard({
     null,
   );
   const [payState, pay, paying] = useActionState(payForRequestAction.bind(null, requestId), null);
+  const [docState, sendDoc, sendingDoc] = useActionState(
+    sendWithDocumentCreditsAction.bind(null, documentId, requestId),
+    null,
+  );
+  useEffect(() => {
+    if (docState?.ok) router.refresh();
+  }, [docState, router]);
 
   // While Stripe confirms, check back every few seconds for up to two minutes.
   useEffect(() => {
@@ -97,6 +107,21 @@ export function PaymentCard({
                 </Button>
               </form>
             ) : null}
+            {docCredits && available === 0 && !selfSign ? (
+              <form action={sendDoc}>
+                <Button
+                  type="submit"
+                  variant="gold"
+                  loading={sendingDoc}
+                  disabled={!liveOn || docCredits.available < docCredits.credits}
+                >
+                  Use {docCredits.credits} Document Credits and send
+                </Button>
+                <p className="mt-1 text-xs">
+                  {docCredits.explanation} · {docCredits.available} available
+                </p>
+              </form>
+            ) : null}
             {canPay && paymentsOn && (available === 0 || selfSign) ? (
               <form action={pay}>
                 <Button type="submit" loading={paying} disabled={!liveOn}>
@@ -135,6 +160,8 @@ export function PaymentCard({
           ) : null}
           {creditState?.ok ? <Alert tone="success">{creditState.message}</Alert> : null}
           {payState && !payState.ok ? <Alert tone="error">{payState.message}</Alert> : null}
+          {docState && !docState.ok ? <Alert tone="error">{docState.message}</Alert> : null}
+          {docState?.ok ? <Alert tone="success">{docState.message}</Alert> : null}
         </div>
       </div>
     </Card>

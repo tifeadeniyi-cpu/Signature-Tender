@@ -17,6 +17,7 @@ import {
 import { auth } from './auth';
 import { db } from './db';
 import { env, providerEnv } from './env';
+import { storage } from './storage';
 import { WORKSPACE_COOKIE } from './session';
 
 /** Document Tools flags for this deployment's environment. Production has them all off. */
@@ -56,7 +57,7 @@ export async function toolSessionContext(sessionId: string) {
 
 /** Options for runs and quotes: this environment and its own provider credentials only. */
 export function toolRunOptions() {
-  return { env: env().APP_ENV, providerEnv: providerEnv() };
+  return { env: env().APP_ENV, providerEnv: providerEnv(), storage: storage() };
 }
 
 export async function toolUploadLimits() {

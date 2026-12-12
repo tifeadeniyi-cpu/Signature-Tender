@@ -11,6 +11,7 @@ import {
 import { AppError } from './errors';
 import { getConfigValue } from './config';
 import { hashSecret, isPlausibleSecret } from './signing-crypto';
+import { approvedForCurrentRate } from './credits/service';
 
 /**
  * Sign-in signing rewards ("Sign In & Earn 10 Credits Each").
@@ -47,6 +48,16 @@ export async function getSigningRewardPolicy(db: Database): Promise<SigningRewar
   const raw = await getConfigValue<unknown>(db, SIGNING_REWARD_POLICY_KEY, {});
   const parsed = signingRewardPolicySchema.safeParse(raw ?? {});
   return parsed.success ? parsed.data : signingRewardPolicySchema.parse({});
+}
+
+/**
+ * The policy as it applies right now: switched off while its economics are not approved for the
+ * credit rate in force, so senders are never shown rewards that would not be issued.
+ */
+export async function getEffectiveSigningRewardPolicy(db: Database): Promise<SigningRewardPolicy> {
+  const policy = await getSigningRewardPolicy(db);
+  if (!policy.enabled) return policy;
+  return (await approvedForCurrentRate(db, 'rewards')) ? policy : { ...policy, enabled: false };
 }
 
 /** What the sender sees before sending: potential credits, never a promise. */
@@ -88,7 +99,13 @@ export interface RewardOutcome {
   pending: number;
   rejected: number;
   credits: number;
-  skipped?: 'not_completed' | 'sign_in_off' | 'test_request' | 'policy_off' | 'not_found';
+  skipped?:
+    | 'not_completed'
+    | 'sign_in_off'
+    | 'test_request'
+    | 'policy_off'
+    | 'not_found'
+    | 'awaiting_approval';
 }
 
 async function issue(
@@ -214,6 +231,10 @@ export async function fulfillSigningRewards(
     if (head.request_status !== 'completed') return { ...out, skipped: 'not_completed' };
     if (head.is_test) return { ...out, skipped: 'test_request' };
     if (!policy.enabled) return { ...out, skipped: 'policy_off' };
+    // Rewards are worth more at a higher credit price; after a rate change none are issued until
+    // the founder approves their economics for the rate in force (Founder Admin, Promotional Rewards).
+    if (!(await approvedForCurrentRate(tx, 'rewards')))
+      return { ...out, skipped: 'awaiting_approval' };
     const seen = new Set<string>();
     let counted = 0;
     for (const f of facts) {

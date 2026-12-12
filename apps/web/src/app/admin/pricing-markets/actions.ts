@@ -1,0 +1,201 @@
+'use server';
+import { revalidatePath } from 'next/cache';
+import {
+  AppError,
+  approvePlanAllowances,
+  approveSigningRewards,
+  createCreditRateDraft,
+  createServicePriceDraft,
+  discardServicePriceDraft,
+  previewServicePriceDraft,
+  publishCreditRate,
+  publishServicePrices,
+  updateServicePriceDraft,
+} from '@st/core';
+import { db } from '@/lib/db';
+import { requireAdmin } from '@/lib/session';
+
+export type State = { ok: boolean; message: string; preview?: unknown } | null;
+
+async function admin() {
+  const { user } = await requireAdmin('settings.manage', 'pricing-markets');
+  return { userId: user.id };
+}
+function failed(err: unknown): State {
+  if (err instanceof AppError) return { ok: false, message: err.message };
+  if (err instanceof Error && /platform admin|Founder Admin/.test(err.message))
+    return { ok: false, message: 'Founder Admin access is required.' };
+  if (err instanceof Error && /effective date cannot be in the past/.test(err.message))
+    return { ok: false, message: 'The effective date cannot be in the past.' };
+  throw err;
+}
+const done = (message: string): State => {
+  revalidatePath('/admin/pricing-markets');
+  return { ok: true, message };
+};
+const money = (v: FormDataEntryValue | null) => {
+  const t = String(v ?? '').replace(/[^0-9.]/g, '');
+  return t ? Math.round(Number(t) * 100) : NaN;
+};
+const int = (v: FormDataEntryValue | null) => Number(String(v ?? '').replace(/[^0-9]/g, '') || NaN);
+const when = (v: FormDataEntryValue | null) => {
+  const t = String(v ?? '').trim();
+  if (!t) return null;
+  const d = new Date(t);
+  return Number.isNaN(d.getTime()) ? null : d;
+};
+
+/** A new rate version (conversion rate, presets, limits) for one currency, saved as a draft. */
+export async function saveRateDraftAction(_p: State, form: FormData): Promise<State> {
+  const actor = await admin();
+  try {
+    const perCredit = money(form.get('pricePerCredit'));
+    const presets = String(form.get('presets') ?? '')
+      .split(/[\s,]+/)
+      .map((x) => money(x))
+      .filter((x) => Number.isFinite(x) && x > 0);
+    if (!Number.isFinite(perCredit) || perCredit <= 0)
+      return { ok: false, message: 'Enter the price of one credit.' };
+    if (presets.some((p) => p % perCredit !== 0))
+      return { ok: false, message: 'Each preset amount must buy a whole number of credits.' };
+    const min = money(form.get('minimum'));
+    const max = money(form.get('maximum'));
+    const review = money(form.get('reviewAbove'));
+    await createCreditRateDraft(db(), actor, {
+      currency: String(form.get('currency')) as 'USD',
+      per100Minor: perCredit * 100,
+      minCredits: Math.ceil(min / perCredit),
+      maxCredits: Math.floor(max / perCredit),
+      packages: presets.map((p) => p / perCredit),
+      allowCustom: form.get('allowCustom') === 'on',
+      reviewAboveCredits:
+        Number.isFinite(review) && review > 0 ? Math.floor(review / perCredit) : null,
+      note: String(form.get('note') ?? ''),
+    });
+    return done('Draft saved. Publish it to make it the price customers see.');
+  } catch (err) {
+    return failed(err);
+  }
+}
+
+export async function publishRateAction(id: string, _p: State, form: FormData): Promise<State> {
+  const actor = await admin();
+  try {
+    const eff = when(form.get('effectiveAt'));
+    await publishCreditRate(db(), actor, id, eff);
+    return done(
+      eff
+        ? `Scheduled for ${eff.toISOString().slice(0, 16).replace('T', ' ')} UTC.`
+        : 'Published. New purchases use it now.',
+    );
+  } catch (err) {
+    return failed(err);
+  }
+}
+
+export async function startServiceDraftAction(_p: State): Promise<State> {
+  const actor = await admin();
+  try {
+    await createServicePriceDraft(db(), actor, { note: 'Draft' });
+    return done('Draft started from the prices in force.');
+  } catch (err) {
+    return failed(err);
+  }
+}
+
+export async function saveServiceDraftAction(
+  id: string,
+  _p: State,
+  form: FormData,
+): Promise<State> {
+  const actor = await admin();
+  try {
+    const prices = JSON.parse(String(form.get('prices') ?? '[]')) as unknown;
+    const usdMin = money(form.get('minChargeUSD'));
+    await updateServicePriceDraft(db(), actor, id, {
+      prices,
+      minChargeMinor: { USD: Number.isFinite(usdMin) ? usdMin : 100 },
+      note: String(form.get('note') ?? ''),
+    });
+    const preview = await previewServicePriceDraft(db(), actor, id);
+    revalidatePath('/admin/pricing-markets');
+    return {
+      ok: true,
+      message: 'Draft saved. Nothing changes for customers until you publish.',
+      preview,
+    };
+  } catch (err) {
+    return failed(err);
+  }
+}
+
+export async function previewServiceDraftAction(id: string, _p: State): Promise<State> {
+  const actor = await admin();
+  try {
+    const preview = await previewServicePriceDraft(db(), actor, id);
+    return { ok: true, message: 'Preview ready.', preview };
+  } catch (err) {
+    return failed(err);
+  }
+}
+
+export async function publishServiceDraftAction(
+  id: string,
+  _p: State,
+  form: FormData,
+): Promise<State> {
+  const actor = await admin();
+  try {
+    const eff = when(form.get('effectiveAt'));
+    await publishServicePrices(db(), actor, id, eff);
+    return done(
+      eff
+        ? `Service prices scheduled for ${eff.toISOString().slice(0, 16).replace('T', ' ')} UTC.`
+        : 'Service prices published. Quotes use them now.',
+    );
+  } catch (err) {
+    return failed(err);
+  }
+}
+
+export async function discardServiceDraftAction(id: string, _p: State): Promise<State> {
+  const actor = await admin();
+  try {
+    await discardServicePriceDraft(db(), actor, id);
+    return done('Draft discarded. It stays in the history.');
+  } catch (err) {
+    return failed(err);
+  }
+}
+
+export async function approveAllowancesAction(_p: State, form: FormData): Promise<State> {
+  const actor = await admin();
+  try {
+    const allowances: Record<string, number> = {};
+    for (const [k, v] of form.entries())
+      if (k.startsWith('plan:')) {
+        const n = int(v);
+        if (Number.isFinite(n)) allowances[k.slice(5)] = n;
+      }
+    await approvePlanAllowances(db(), actor, allowances);
+    return done(
+      'Plan credits approved for the current credit rate. They are granted from each next paid invoice.',
+    );
+  } catch (err) {
+    return failed(err);
+  }
+}
+
+export async function approveRewardsAction(approve: boolean, _p: State): Promise<State> {
+  const actor = await admin();
+  try {
+    await approveSigningRewards(db(), actor, approve);
+    return done(
+      approve
+        ? 'Signing rewards approved at the current rate. New completions earn rewards.'
+        : 'Approval withdrawn. No new rewards are issued.',
+    );
+  } catch (err) {
+    return failed(err);
+  }
+}

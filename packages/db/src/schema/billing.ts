@@ -284,6 +284,8 @@ export const documentCreditLedger = pgTable(
     paymentId: uuid('payment_id').references(() => payments.id, { onDelete: 'restrict' }),
     holdId: uuid('hold_id'),
     periodEnd: timestamp('period_end', { withTimezone: true }),
+    /** Service price version a redemption was charged at. Migration 0052. */
+    priceVersionId: uuid('price_version_id'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [uniqueIndex('document_credit_ledger_idem_uq').on(t.idempotencyKey)],
@@ -295,8 +297,12 @@ export const creditRateVersions = pgTable('credit_rate_versions', {
   currency: text('currency').notNull(),
   /** Price of 100 credits in the currency's minor units (USD: 100 = $1.00). */
   per100Minor: integer('per_100_minor').notNull(),
-  minCredits: integer('min_credits').notNull().default(500),
-  maxCredits: integer('max_credits').notNull().default(100000),
+  minCredits: integer('min_credits').notNull().default(5),
+  maxCredits: integer('max_credits').notNull().default(10000),
+  /** Purchases above this many credits need Founder Admin approval. Migration 0052. */
+  reviewAboveCredits: integer('review_above_credits'),
+  /** When a published version takes effect (scheduled when in the future). Migration 0052. */
+  effectiveAt: timestamp('effective_at', { withTimezone: true }),
   packages: integer('packages').array().notNull(),
   allowCustom: boolean('allow_custom').notNull().default(true),
   status: text('status').notNull().default('draft'),
@@ -327,9 +333,28 @@ export const documentCreditHolds = pgTable(
     idempotencyKey: text('idempotency_key').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     settledAt: timestamp('settled_at', { withTimezone: true }),
+    /** Service price version and usage units the amount was quoted from. Migration 0052. */
+    priceVersionId: uuid('price_version_id'),
+    units: jsonb('units').$type<Record<string, number>>(),
   },
   (t) => [uniqueIndex('document_credit_holds_idem_uq').on(t.idempotencyKey)],
 );
+
+/** Service prices in credits, versioned (draft -> published, optionally scheduled). Migration 0052. */
+export const servicePriceVersions = pgTable('service_price_versions', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  status: text('status').notNull().default('draft'),
+  prices: jsonb('prices').$type<unknown[]>().notNull(),
+  /** Minimum charge per billable operation, per currency in minor units (USD 100 = $1.00). */
+  minChargeMinor: jsonb('min_charge_minor').$type<Record<string, number>>().notNull(),
+  note: text('note').notNull().default(''),
+  effectiveAt: timestamp('effective_at', { withTimezone: true }),
+  createdBy: text('created_by').references(() => user.id, { onDelete: 'set null' }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  publishedBy: text('published_by').references(() => user.id, { onDelete: 'set null' }),
+  publishedAt: timestamp('published_at', { withTimezone: true }),
+  retiredAt: timestamp('retired_at', { withTimezone: true }),
+});
 
 /** A member's spending limit against the organization balance. Never a balance of its own. */
 export const creditAllocations = pgTable(

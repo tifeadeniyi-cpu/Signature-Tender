@@ -20,7 +20,7 @@ import {
   rateForAccount,
   reversePurchasedCredits,
 } from './credits/service';
-import { priceForCredits, quantityProblem } from './credits/rates';
+import { creditsForAmount, priceForCredits, quantityProblem } from './credits/rates';
 import { findTool } from './document-tools/catalog';
 
 /**
@@ -382,6 +382,22 @@ export async function selfSignPrice(tx: Tx): Promise<RequestPrice> {
 }
 
 /** A self-signing request is paid for once its own $0.99 payment has been confirmed by Stripe. */
+/** A Document Credits reservation that pays for sending this request (Send for Signature). */
+export async function hasDocCreditSendHold(tx: Tx, requestId: string) {
+  const [h] = await tx
+    .select({ id: schema.documentCreditHolds.id })
+    .from(schema.documentCreditHolds)
+    .where(
+      and(
+        eq(schema.documentCreditHolds.service, 'send-for-signature'),
+        eq(schema.documentCreditHolds.referenceType, 'signing_request'),
+        eq(schema.documentCreditHolds.referenceId, requestId),
+        inArray(schema.documentCreditHolds.status, ['reserved', 'consumed']),
+      ),
+    );
+  return Boolean(h);
+}
+
 export async function hasPaidSelfSign(tx: Tx, requestId: string) {
   const [p] = await tx
     .select({ id: schema.payments.id })
@@ -638,7 +654,13 @@ export const checkoutInput = z.discriminatedUnion('kind', [
   }),
   z.object({
     kind: z.literal('document_credits'),
-    credits: z.number().int().positive().max(10_000_000),
+    /** A preset: the number of credits. */
+    credits: z.number().int().positive().max(10_000_000).optional(),
+    /**
+     * A custom amount in the account's currency (minor units). The server turns it into whole
+     * credits at the published rate and charges exactly their price; the browser never sets both.
+     */
+    amountMinor: z.number().int().positive().max(1_000_000_000).optional(),
     countryCode: shopCountry,
     /** Where to send the buyer back (a document or tool they were working on). */
     returnPath: z
@@ -809,12 +831,18 @@ export async function beginCheckout(
         createdBy: actor.userId,
       };
     } else if (input.kind === 'document_credits') {
-      // The amount is computed here from the published rate; the browser only sends a quantity.
-      const { rate } = await rateForAccount(tx, acct?.billingCountry ?? null);
-      const problem = quantityProblem(rate, input.credits);
+      // The amount is computed here from the published rate; the browser only sends a preset
+      // quantity or a custom money amount, never a price.
+      const { rate } = await rateForAccount(tx, country);
+      if ((input.credits === undefined) === (input.amountMinor === undefined))
+        throw new AppError('invalid', 'Choose an amount.');
+      const credits = input.credits ?? creditsForAmount(rate, input.amountMinor!);
+      if (input.credits !== undefined && !rate.packages.includes(credits) && !rate.allowCustom)
+        throw new AppError('invalid', 'Choose one of the listed amounts.');
+      const problem = quantityProblem(rate, credits);
       if (problem) throw new AppError('invalid', problem);
-      const amount = priceForCredits(rate, input.credits);
-      const n = input.credits.toLocaleString('en-US');
+      const amount = priceForCredits(rate, credits);
+      const n = credits.toLocaleString('en-US');
       plan = {
         name: `Signature Tender: ${n} Document Credits`,
         description: `${n} Document Credits for eligible document signing and document tools. Credits are not cash and cannot be withdrawn.`,
@@ -826,7 +854,7 @@ export async function beginCheckout(
         kind: 'document_credits',
         description: `${n} Document Credits`,
         credits: 0,
-        documentCredits: input.credits,
+        documentCredits: credits,
         amountCents: amount,
         currency: rate.currency,
         creditRateVersionId: rate.id,

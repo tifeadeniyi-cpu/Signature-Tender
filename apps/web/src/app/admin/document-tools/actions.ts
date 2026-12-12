@@ -48,9 +48,9 @@ export async function saveToolsAdminAction(_p: State, form: FormData): Promise<S
         disabled,
         oneTimeCents,
         pageSurcharge: {
-          includedPages: num(form.get('includedPages')) || cur.pageSurcharge.includedPages,
-          perBlock: num(form.get('perBlock')),
-          blockPages: num(form.get('blockPages')) || cur.pageSurcharge.blockPages,
+          includedPages: cur.pageSurcharge.includedPages,
+          perBlock: cur.pageSurcharge.perBlock,
+          blockPages: cur.pageSurcharge.blockPages,
         },
       },
     );

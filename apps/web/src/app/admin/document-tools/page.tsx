@@ -3,7 +3,9 @@ import {
   getProviderDashboard,
   getToolsAdmin,
   getCreditSettings,
-  quoteCredits,
+  activeServicePricing,
+  activeUsdRate,
+  toolBaseCredits,
   TOOLS,
 } from '@st/core';
 import { Card, CardHeader } from '@/components/ui/card';
@@ -42,9 +44,11 @@ export default async function AdminDocumentToolsPage({
     getToolsAdmin(db()),
     getCreditSettings(db()),
   ]);
+  const [pricing, usdRate] = await Promise.all([activeServicePricing(db()), activeUsdRate(db())]);
   if (!report || !dash)
     return <Alert tone="info">Only platform admins can manage Document Tools.</Alert>;
-  const credUsd = 0.01; // reference: 1 credit = $0.01 at the published USD rate
+  // Reference value of a credit at the active USD rate (1 credit = $1.00 by default).
+  const credUsd = usdRate ? usdRate.per100Minor / 10000 : 1;
   const tools = TOOLS.filter((t) => t.workspace);
 
   return (
@@ -110,9 +114,8 @@ export default async function AdminDocumentToolsPage({
           </table>
         </div>
         <p className="mt-2 text-xs text-slate-text">
-          *Revenue values credits at the published USD rate (1 credit = $0.01) plus Pay Once
-          payments. Cost is built-in processing estimates plus actual provider costs recorded per
-          call.
+          *Revenue values credits at the active USD rate plus Pay Once payments. Cost is built-in
+          processing estimates plus actual provider costs recorded per call.
         </p>
         <div className="mt-4 grid gap-4 sm:grid-cols-2 text-sm">
           <div>
@@ -177,7 +180,7 @@ export default async function AdminDocumentToolsPage({
                         aria-label={`${t.name} enabled`}
                       />
                     </td>
-                    <td>{quoteCredits(t, 0, costs, admin)}</td>
+                    <td>{toolBaseCredits(pricing, t, costs)}</td>
                     <td>
                       <input
                         name={`once:${t.slug}`}
@@ -197,35 +200,15 @@ export default async function AdminDocumentToolsPage({
             </table>
           </div>
           <p className="mt-3 text-xs text-slate-text">
-            Credit costs per tool are set in Document Credits → Service costs. Provider tools add a
-            page surcharge:
+            Credits per run, billing units and usage charges are set in Billing &amp; Revenue →{' '}
+            <a
+              href="/admin/pricing-markets?tab=services"
+              className="font-semibold text-primary underline"
+            >
+              Service Pricing
+            </a>
+            .
           </p>
-          <div className="mt-2 grid max-w-xl grid-cols-3 gap-2 text-sm">
-            <label>
-              Included pages
-              <input
-                name="includedPages"
-                defaultValue={admin.pageSurcharge.includedPages}
-                className={input}
-              />
-            </label>
-            <label>
-              Extra credits per block
-              <input
-                name="perBlock"
-                defaultValue={admin.pageSurcharge.perBlock}
-                className={input}
-              />
-            </label>
-            <label>
-              Pages per block
-              <input
-                name="blockPages"
-                defaultValue={admin.pageSurcharge.blockPages}
-                className={input}
-              />
-            </label>
-          </div>
         </AdminForm>
       </Card>
 

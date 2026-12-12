@@ -13,7 +13,12 @@ import {
   formatMoney,
   getDocumentRecord,
   isSelfSignRecipients,
+  isFeatureEnabled,
+  quoteSendWithCredits,
+  docBalances,
 } from '@st/core';
+import { withBillingSystem } from '@st/db';
+import { env } from '@/lib/env';
 import { cn } from '@/lib/cn';
 import { ArchiveButton } from '@/components/documents/library-buttons';
 import { CheckCopy, LegalHoldForm, PreviewOnDemand } from './record-panels';
@@ -120,6 +125,23 @@ export default async function DocumentPage({
   const open = !['completed', 'declined', 'expired', 'cancelled'].includes(r.status);
   const needsPayment = r.status === 'awaiting_payment' || r.status === 'payment_processing';
   const billing = needsPayment ? await getRequestBilling(db(), actor, r.id) : null;
+  // Send for Signature can also be paid with Document Credits when no signing credit is left.
+  const docCredits =
+    billing &&
+    !billing.selfSign &&
+    (billing.balances?.available ?? 0) === 0 &&
+    (await isFeatureEnabled(db(), 'universal_document_credits_enabled', env().APP_ENV))
+      ? await quoteSendWithCredits(db(), actor, r.id)
+          .then(async (q) => ({
+            credits: q.quote.credits,
+            explanation: q.quote.explanation,
+            available: await withBillingSystem(
+              db(),
+              async (tx) => (await docBalances(tx, q.req.workspaceId)).totalAvailable,
+            ),
+          }))
+          .catch(() => null)
+      : null;
   // Sign it yourself: your own document waiting for your signature.
   const selfSign = r.sentBy === user.id && isSelfSignRecipients(recipients, user.email);
   const awaitingMe =
@@ -226,6 +248,7 @@ export default async function DocumentPage({
           liveOn={liveOn}
           cancelled={checkout === 'cancelled'}
           selfSign={billing.selfSign}
+          docCredits={docCredits}
         />
       ) : null}
       {r.status === 'finalization_failed' ? (

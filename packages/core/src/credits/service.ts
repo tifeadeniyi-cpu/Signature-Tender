@@ -13,12 +13,23 @@ import { getConfigValue } from '../config';
 import {
   DOC_CREDIT_MARKETS,
   DOC_POOLS,
+  creditPriceMinor,
   planRedemption,
   resolveCreditSettings,
   type CreditRate,
   type CreditSettings,
   type DocPool,
+  type ServiceCost,
 } from './rates';
+import {
+  minimumCredits,
+  quoteService,
+  servicePriceSchema,
+  type ServicePrice,
+  type ServicePricing,
+  type ServiceQuote,
+  type UsageUnits,
+} from './pricing';
 
 /**
  * Universal Document Credits ledger operations: balances, reservations, redemptions, allocations.
@@ -32,9 +43,122 @@ const uuid = z.string().uuid();
 export const CREDIT_SETTINGS_KEY = 'document_credits.settings';
 
 export async function getCreditSettings(db: Database | Tx): Promise<CreditSettings> {
-  return resolveCreditSettings(
+  const s = resolveCreditSettings(
     await getConfigValue<unknown>(db as unknown as Database, CREDIT_SETTINGS_KEY, null),
   );
+  // Service costs come from the active published price version when there is one.
+  const pricing = await activeServicePricing(db);
+  if (!pricing.versionId) return s;
+  const fromVersion: ServiceCost[] = pricing.prices
+    .filter((p) => p.active)
+    .map((p) => ({
+      service: p.service,
+      label: p.label,
+      category: p.category,
+      credits: p.credits,
+      status: p.status,
+    }));
+  return {
+    ...s,
+    serviceCosts: [
+      ...fromVersion,
+      ...s.serviceCosts.filter((c) => !fromVersion.some((v) => v.service === c.service)),
+    ],
+  };
+}
+
+/** The service price version in force now (the latest published one whose date has come). */
+export async function activeServicePricing(db: Database | Tx): Promise<ServicePricing> {
+  const [row] = (await (db as Database).execute(sql`
+    select id, prices, min_charge_minor, effective_at from service_price_versions
+    where status = 'published' and coalesce(effective_at, published_at) <= now()
+    order by coalesce(effective_at, published_at) desc limit 1`)) as unknown as {
+    id: string;
+    prices: unknown[];
+    min_charge_minor: Record<string, number>;
+    effective_at: string | Date | null;
+  }[];
+  if (!row) return { versionId: null, prices: [], minChargeMinor: { USD: 100 }, effectiveAt: null };
+  const prices = (row.prices ?? [])
+    .map((p) => servicePriceSchema.safeParse(p))
+    .filter((r) => r.success)
+    .map((r) => r.data!);
+  return {
+    versionId: row.id,
+    prices,
+    minChargeMinor: row.min_charge_minor ?? { USD: 100 },
+    effectiveAt: row.effective_at ? new Date(row.effective_at) : null,
+  };
+}
+
+/**
+ * The credits one operation costs, from the active price version. Falls back to the flat
+ * settings cost for services the version does not list. Never below the market minimum charge.
+ */
+export async function quoteServiceCredits(
+  db: Database | Tx,
+  service: string,
+  usage: UsageUnits,
+  fallbackCredits = 0,
+): Promise<ServiceQuote & { priceVersionId: string | null; price: ServicePrice | null }> {
+  const [pricing, usd] = await Promise.all([activeServicePricing(db), activeUsdRate(db)]);
+  const minCredits = usd
+    ? minimumCredits(pricing.minChargeMinor.USD ?? 0, creditPriceMinor(usd))
+    : 0;
+  const price = pricing.prices.find((p) => p.service === service && p.active) ?? null;
+  if (!price) {
+    const credits = fallbackCredits > 0 ? Math.max(fallbackCredits, minCredits) : 0;
+    return {
+      service,
+      label: service,
+      unit: 'document',
+      units: 1,
+      base: credits,
+      extra: 0,
+      credits,
+      explanation: `${credits} credit${credits === 1 ? '' : 's'}`,
+      overLimit: null,
+      priceVersionId: null,
+      price: null,
+    };
+  }
+  return {
+    ...quoteService(price, usage, { minCreditsForCharge: minCredits }),
+    priceVersionId: pricing.versionId,
+    price,
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Approvals that depend on the credit rate
+
+export const PRICING_APPROVALS_KEY = 'pricing.approvals';
+export interface PricingApprovals {
+  /** Plan allowances are granted only while this is the active USD rate version. */
+  allowancesRateId?: string | null;
+  /** Sign-in signing rewards are issued only while this is the active USD rate version. */
+  rewardsRateId?: string | null;
+  allowancesApprovedAt?: string | null;
+  rewardsApprovedAt?: string | null;
+}
+
+export async function getPricingApprovals(db: Database | Tx): Promise<PricingApprovals> {
+  const v = await getConfigValue<PricingApprovals>(
+    db as unknown as Database,
+    PRICING_APPROVALS_KEY,
+    {},
+  );
+  return v && typeof v === 'object' ? v : {};
+}
+
+/** Whether a rate-dependent benefit is approved for the credit rate in force now. */
+export async function approvedForCurrentRate(
+  db: Database | Tx,
+  what: 'allowances' | 'rewards',
+): Promise<boolean> {
+  const [a, usd] = await Promise.all([getPricingApprovals(db), activeUsdRate(db)]);
+  const id = what === 'allowances' ? a.allowancesRateId : a.rewardsRateId;
+  return Boolean(usd && id && id === usd.id);
 }
 
 export async function permitted(tx: Tx, workspaceId: string, perm: string): Promise<boolean> {
@@ -80,29 +204,70 @@ function toRate(r: typeof schema.creditRateVersions.$inferSelect): CreditRate {
     maxCredits: r.maxCredits,
     packages: r.packages,
     allowCustom: r.allowCustom,
+    reviewAboveCredits: r.reviewAboveCredits ?? null,
+    effectiveAt: r.effectiveAt ?? r.publishedAt ?? null,
   };
 }
 
-export async function publishedRates(tx: Tx): Promise<CreditRate[]> {
-  const rows = await tx
-    .select()
-    .from(schema.creditRateVersions)
-    .where(eq(schema.creditRateVersions.status, 'published'));
-  return rows.map(toRate);
-}
-
-/** The published USD rate, for public pages (no account needed). */
-export async function publicUsdRate(db: Database): Promise<CreditRate | null> {
-  const rows = await db
+/**
+ * The rate in force for each currency: the latest published version whose effective date has
+ * come. A version scheduled for later changes nothing until then.
+ */
+export async function publishedRates(tx: Tx | Database): Promise<CreditRate[]> {
+  const rows = await (tx as Database)
     .select()
     .from(schema.creditRateVersions)
     .where(
       and(
         eq(schema.creditRateVersions.status, 'published'),
-        eq(schema.creditRateVersions.currency, 'USD'),
+        sql`coalesce(${schema.creditRateVersions.effectiveAt}, ${schema.creditRateVersions.publishedAt}) <= now()`,
+      ),
+    )
+    .orderBy(
+      desc(
+        sql`coalesce(${schema.creditRateVersions.effectiveAt}, ${schema.creditRateVersions.publishedAt})`,
       ),
     );
-  return rows[0] ? toRate(rows[0]) : null;
+  const seen = new Set<string>();
+  const out: CreditRate[] = [];
+  for (const r of rows) {
+    if (seen.has(r.currency)) continue;
+    seen.add(r.currency);
+    out.push(toRate(r));
+  }
+  return out;
+}
+
+export async function activeUsdRate(db: Database | Tx): Promise<CreditRate | null> {
+  return (await publishedRates(db)).find((r) => r.currency === 'USD') ?? null;
+}
+
+/** Everything a purchase form needs for this workspace: its currency's rate and presets. */
+export async function buyRateFor(db: Database, workspaceId: string) {
+  const { packageOptions, rateHeadline } = await import('./rates');
+  return withBillingSystem(db, async (tx) => {
+    const [acct] = await tx
+      .select({ country: schema.billingAccounts.billingCountry })
+      .from(schema.billingAccounts)
+      .where(eq(schema.billingAccounts.workspaceId, workspaceId));
+    const { rate } = await rateForAccount(tx, acct?.country ?? null);
+    return {
+      currency: rate.currency,
+      per100Minor: rate.per100Minor,
+      minCredits: rate.minCredits,
+      maxCredits: rate.maxCredits,
+      allowCustom: rate.allowCustom,
+      reviewAboveCredits: rate.reviewAboveCredits ?? null,
+      packages: rate.packages,
+      headline: rateHeadline(rate),
+      options: packageOptions(rate),
+    };
+  });
+}
+
+/** The published USD rate, for public pages (no account needed). */
+export async function publicUsdRate(db: Database): Promise<CreditRate | null> {
+  return activeUsdRate(db);
 }
 
 /**
@@ -230,6 +395,7 @@ export interface LedgerInsert {
   referenceId?: string | null;
   periodEnd?: Date | null;
   note?: string | null;
+  priceVersionId?: string | null;
 }
 
 /** Appends one ledger entry; a repeated idempotency key is a no-op. Returns whether it was new. */
@@ -251,6 +417,7 @@ export async function insertLedger(tx: Tx, e: LedgerInsert): Promise<boolean> {
       referenceId: e.referenceId ?? null,
       periodEnd: e.periodEnd ?? null,
       note: e.note ?? null,
+      priceVersionId: e.priceVersionId ?? null,
     })
     .onConflictDoNothing({ target: schema.documentCreditLedger.idempotencyKey })
     .returning({ id: schema.documentCreditLedger.id });
@@ -365,6 +532,9 @@ export const reserveInput = z.object({
   referenceType: z.string().max(40).nullish(),
   referenceId: z.string().max(120).nullish(),
   idempotencyKey: z.string().min(8).max(200),
+  /** The service price version and usage the amount was quoted from (recorded on the hold). */
+  priceVersionId: z.string().uuid().nullish(),
+  units: z.record(z.string(), z.number()).nullish(),
 });
 export type ReserveInput = z.infer<typeof reserveInput>;
 
@@ -453,6 +623,8 @@ export async function reserveDocumentCredits(
         amount: input.credits,
         plan,
         idempotencyKey: key,
+        priceVersionId: input.priceVersionId ?? null,
+        units: input.units ?? null,
       })
       .returning();
     return {
@@ -490,6 +662,7 @@ export async function redeemDocumentCredits(db: Database, holdId: string) {
         holdId: h.id,
         referenceType: h.referenceType,
         referenceId: h.referenceId,
+        priceVersionId: h.priceVersionId,
       });
     await tx
       .update(schema.documentCreditHolds)
@@ -599,6 +772,9 @@ export async function grantSubscriptionAllowance(
   },
 ) {
   const settings = await getCreditSettings(tx);
+  // Allowances were set for a particular credit rate. After a rate change they pause until the
+  // founder confirms them (or new amounts) for the new rate; nothing is recalculated silently.
+  if (!(await approvedForCurrentRate(tx, 'allowances'))) return 0;
   const monthly = settings.planAllowances[f.planCode] ?? 0;
   // Allowances are monthly. An annual invoice grants twelve months at once, valid for that year.
   const months =

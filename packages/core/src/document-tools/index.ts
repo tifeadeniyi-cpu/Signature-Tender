@@ -9,3 +9,4 @@ export * from './convert';
 export * from './overlay';
 export { protectSchema, isEncrypted } from './protect';
 export { redactSchema, findTerms } from './redact';
+export * from './workflow';

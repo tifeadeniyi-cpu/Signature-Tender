@@ -54,6 +54,18 @@ const SECTIONS: { href: string; label: string; icon: LucideIcon; permission: str
   },
   { href: '/admin/pricing', label: 'Global Pricing', icon: Globe, permission: 'settings.manage' },
   {
+    href: '/admin/pricing-markets',
+    label: 'Pricing & Markets',
+    icon: Coins,
+    permission: 'settings.manage',
+  },
+  {
+    href: '/admin/sales-ledger',
+    label: 'Sales & Usage Ledger',
+    icon: ScrollText,
+    permission: 'analytics.view',
+  },
+  {
     href: '/admin/credits',
     label: 'Document Credits',
     icon: Coins,

@@ -1,7 +1,8 @@
 'use client';
 import { useActionState, useEffect, useState } from 'react';
 import { Coins, CreditCard, Info, ShieldAlert } from 'lucide-react';
-import { buyDocumentCreditsAction, payOnceToolAction } from '@/app/app/billing/actions';
+import { payOnceToolAction } from '@/app/app/billing/actions';
+import { BuyCreditsModal, type BuyRate } from '@/components/billing-v2/buy-credits';
 import { Button } from '@/components/ui/button';
 import { Modal } from '@/components/ui/modal';
 import { cn } from '@/lib/cn';
@@ -10,6 +11,11 @@ import { cn } from '@/lib/cn';
 export interface ToolQuote {
   tool: string;
   credits: number;
+  explanation: string;
+  unit: string;
+  units: number;
+  overLimit: string | null;
+  buyRate: BuyRate | null;
   charged: boolean;
   oneTimeCents: number | null;
   paidOnce: boolean;
@@ -145,6 +151,18 @@ export function ToolCost({
                 <span className="block font-medium text-heading">
                   Use {quote.credits} Document Credit{quote.credits === 1 ? '' : 's'}
                 </span>
+                {quote.explanation &&
+                quote.explanation !== `${quote.credits} credit${quote.credits === 1 ? '' : 's'}` ? (
+                  <span
+                    className="block text-xs text-slate-500"
+                    data-testid="tool-cost-explanation"
+                  >
+                    {quote.explanation}
+                    {quote.unit !== 'document' && quote.unit !== 'job' && quote.unit !== 'request'
+                      ? ` · this file: ${quote.units.toLocaleString('en-US')} ${quote.unit}${quote.units === 1 ? '' : 's'}`
+                      : ''}
+                  </span>
+                ) : null}
                 <span className="text-xs text-slate-500">
                   {quote.balance !== null
                     ? `Balance ${quote.balance.toLocaleString('en-US')} · after this run ${Math.max(0, quote.balance - quote.credits).toLocaleString('en-US')}`
@@ -182,6 +200,7 @@ export function ToolCost({
           </p>
         </fieldset>
       )}
+      {quote.overLimit ? <p className="text-xs text-error">{quote.overLimit}</p> : null}
       {quote.sendsToThirdParty ? (
         <p className="text-xs text-slate-600">
           This file is processed by {quote.provider === 'openai' ? 'OpenAI' : 'Adobe PDF Services'}{' '}
@@ -207,55 +226,41 @@ export function NeedCredits({
   slug: string;
 }) {
   const returnPath = `/app/tools/${slug}?session=${sessionId}`;
-  const [buyState, buy, buying] = useActionState(buyDocumentCreditsAction, null);
+  const [buying, setBuying] = useState(false);
   const [payState, pay, paying] = useActionState(payOnceToolAction, null);
-  const need = quote ? Math.max(0, quote.credits - (quote.balance ?? 0)) : 0;
-  const packs = [500, 1000, 2500, 5000].filter((p) => p >= need).slice(0, 3);
-  const [credits, setCredits] = useState(packs[0] ?? 100);
+  if (buying && quote?.buyRate)
+    return (
+      <BuyCreditsModal
+        open
+        onClose={() => {
+          setBuying(false);
+          onClose();
+        }}
+        rate={quote.buyRate}
+        accountName="This account"
+        available={quote.balance ?? 0}
+        returnPath={returnPath}
+      />
+    );
   return (
     <Modal open={open} onClose={onClose} title="Need More Credits?" size="sm">
       <div className="flex flex-col gap-4 text-sm">
         <p>
-          This run needs {quote?.credits ?? 0} Document Credits
+          This run needs {quote?.credits ?? 0} Document Credit{quote?.credits === 1 ? '' : 's'}
           {quote?.balance !== null && quote?.balance !== undefined
             ? ` and you have ${quote.balance}`
             : ''}
           . Your files and settings are kept while you buy.
         </p>
-        <form action={buy} className="flex flex-col gap-2">
-          <input type="hidden" name="returnPath" value={returnPath} />
-          <p className="font-semibold text-heading">Buy Document Credits</p>
-          <div className="grid grid-cols-3 gap-2">
-            {(packs.length ? packs : [need]).map((p) => (
-              <label
-                key={p}
-                className={cn(
-                  'cursor-pointer rounded-lg border p-2 text-center',
-                  credits === p ? 'border-gold bg-ivory' : 'border-border',
-                )}
-              >
-                <input
-                  type="radio"
-                  name="credits"
-                  value={p}
-                  className="sr-only"
-                  checked={credits === p}
-                  onChange={() => setCredits(p)}
-                />
-                <span className="block font-semibold text-heading">
-                  {p.toLocaleString('en-US')}
-                </span>
-                <span className="text-xs">{money(p)}</span>
-              </label>
-            ))}
-          </div>
-          <Button type="submit" disabled={buying}>
-            <Coins className="size-4" aria-hidden /> {buying ? 'Opening checkout…' : 'Buy credits'}
+        {quote?.buyRate ? (
+          <Button type="button" variant="gold" onClick={() => setBuying(true)}>
+            <Coins className="size-4" aria-hidden /> Buy credits
           </Button>
-          {buyState && !buyState.ok ? (
-            <p className="text-xs text-error">{buyState.message}</p>
-          ) : null}
-        </form>
+        ) : (
+          <p className="text-xs text-slate-500">
+            Ask a billing administrator to buy credits for this account.
+          </p>
+        )}
         {quote?.oneTimeCents ? (
           <form action={pay} className="flex flex-col gap-2 border-t border-border pt-3">
             <input type="hidden" name="toolSessionId" value={sessionId} />

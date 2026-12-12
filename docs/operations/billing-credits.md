@@ -1,6 +1,6 @@
 # Billing & Credits (staging)
 
-Universal Document Credits at **10 credits = $0.10 USD** (1 credit = $0.01), for individual
+Universal Document Credits at **1 credit = $1.00 USD** (since the 2026-12-12 pricing update; earlier sections record the old $0.01 rate), for individual
 accounts and organizations, on one ledger. Staging only: the credit flags are limited to
 `development`, `test` and `staging`, so production keeps its current billing.
 
@@ -78,3 +78,36 @@ request. They are shown separately ("Signing credits") and are never converted.
    Revenue recognition needs your accountant's policy.
 9. **Customer disclosures.** Terms text for credits (not cash, no withdrawal or transfer, validity)
    for the purchase page and receipts.
+
+## Pricing update: 1 credit = $1.00 (2026-12-12, staging)
+
+Migration `0052_pricing_versions` retired the $0.01 rates and published new versions. Past purchases,
+balances and ledger rows are untouched; nothing was converted.
+
+- **Rates:** USD $1.00, CAD $1.40, GBP £0.75, AUD $1.55 per credit. Presets $10, $20, $50, $100,
+  $500 (local equivalents) plus Custom Amount. Minimum purchase $5.00 ("Minimum credit purchase is
+  $5.00 USD."), maximum $10,000, founder review above $5,000. Rate versions can be scheduled
+  (`effective_at`); the active version is the latest published one already in effect.
+- **Service prices** live in `service_price_versions` (draft → publish now or on a date → retired).
+  Each service has credits, billing unit, included units, extra credits per block, minimum, max
+  units, eligible plans, active flag, estimated costs and market overrides. Every quote, hold and
+  ledger row records the price version used. A $1.00 minimum charge applies once per operation.
+  Workbook prices: Create/Merge/Split/Compress/Convert to PDF/Protect/Watermark/Redact/Reorder/
+  Translation/AI Summary/AI Q&A 1, Edit/Convert from PDF/Send for Signature/Self-Sign 2, OCR 3.
+  Unit details marked "proposed": OCR includes 20 pages then +1 per 10 (max 500); translation
+  includes 1,000 words then +1 per 1,000 (max 50,000); AI page tools include 25 pages then +1 per 25;
+  Send for Signature includes 5 recipients then +1 each (max 20).
+- **Send for Signature** uses signing credits or plan requests first; Document Credits only when
+  none are left, with idempotency key `send:<requestId>`, so a request is never charged twice.
+- **Self-sign $0.99** stays a one-time price, separate from credits.
+- **Multi-tool workflow** (`/app/tools/workflow`): per-step and total cost shown; choosing tools is
+  free; each step is charged once on success and replays are not recharged.
+- **Plan credits and signing rewards** are paused until the founder approves them at the current
+  rate (Founder Admin → Pricing & Markets → Promotional Rewards). Proposal at $1: Starter 10,
+  Business 25, Team 50 a month (subscription price ÷ credit price). Nothing is recalculated
+  automatically.
+- **Founder Admin:** `/admin/pricing-markets` (Credit Conversion, Credit Packages, Service Pricing,
+  Usage-Based Pricing, Market & Currency Pricing, Promotional Rewards, Pricing History) and
+  `/admin/sales-ledger` (payments, refunds, grants and usage with pricing version; cash kept apart
+  from usage and promotional credits).
+- **Tax** is not collected at checkout (Stripe Tax is off); the summary says "Not charged".

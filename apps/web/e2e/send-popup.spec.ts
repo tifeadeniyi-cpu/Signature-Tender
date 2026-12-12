@@ -37,13 +37,11 @@ test.describe('Send for Signature pop-up (staging flag)', () => {
     await signUpWithWorkspace(page, 'Sam Sender', 'Sender Studio');
     await page.goto('/app/documents/new');
     await page.waitForLoadState('networkidle');
-    await page
-      .getByLabel('PDF file')
-      .setInputFiles({
-        name: 'Lease.pdf',
-        mimeType: 'application/pdf',
-        buffer: await pdf('Lease', 3),
-      });
+    await page.getByLabel('PDF file').setInputFiles({
+      name: 'Lease.pdf',
+      mimeType: 'application/pdf',
+      buffer: await pdf('Lease', 3),
+    });
     await page.getByLabel('Document type').selectOption('agreement');
     await page.getByRole('button', { name: 'Upload and continue' }).click();
 
@@ -60,9 +58,9 @@ test.describe('Send for Signature pop-up (staging flag)', () => {
     await page.getByRole('button', { name: 'Add recipient' }).click();
     await page.getByLabel('Full name').nth(1).fill('Ben Partner');
     await page.getByLabel('Email', { exact: true }).nth(1).fill('ben@example.test');
-    await expect(page.getByTestId('sign-in-reward')).toContainText('20 Document Credits');
+    // Signing rewards wait for founder approval at the current credit rate: no reward is promised.
     await page.getByRole('switch', { name: 'Require recipients to sign in' }).check();
-    await expect(page.getByTestId('sign-in-reward')).toContainText('You could earn');
+    await expect(page.getByTestId('sign-in-reward')).toHaveCount(0);
     await page.getByLabel('Email subject').fill('Lease for your signature');
     await page.getByRole('button', { name: 'Save message' }).click();
     await expect(page.getByText('Saved.')).toBeVisible();
@@ -84,7 +82,7 @@ test.describe('Send for Signature pop-up (staging flag)', () => {
     // Step 4: summary and reward.
     await expect(page).toHaveURL(/prepare\/review/, { timeout: 60_000 });
     await expect(page.getByText('Signed copy emailed to you only')).toBeVisible();
-    await expect(page.getByTestId('review-reward')).toContainText('20 Document Credits');
+    await expect(page.getByTestId('review-reward')).toHaveCount(0);
 
     // Back to Step 1: removing Ben asks what happens to his field.
     await popup.getByRole('link', { name: /Prepare Document/ }).click();
@@ -98,13 +96,11 @@ test.describe('Send for Signature pop-up (staging flag)', () => {
 
     // Replace the document with a 2-page version: impact first, then review is required.
     await popup.getByRole('link', { name: /Prepare Document/ }).click();
-    await page
-      .getByLabel('Choose a replacement PDF')
-      .setInputFiles({
-        name: 'Lease v2.pdf',
-        mimeType: 'application/pdf',
-        buffer: await pdf('Lease v2', 2),
-      });
+    await page.getByLabel('Choose a replacement PDF').setInputFiles({
+      name: 'Lease v2.pdf',
+      mimeType: 'application/pdf',
+      buffer: await pdf('Lease v2', 2),
+    });
     const impact = page.getByRole('dialog', { name: 'Replace this document?' });
     await expect(impact.getByText(/Lease v2\.pdf · 2 pages/)).toBeVisible();
     await expect(

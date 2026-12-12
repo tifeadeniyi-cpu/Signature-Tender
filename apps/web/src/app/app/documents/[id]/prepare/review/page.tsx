@@ -10,7 +10,7 @@ import {
   formatMoney,
   DOCUMENT_TYPES,
   RECIPIENT_ROLES,
-  getSigningRewardPolicy,
+  getEffectiveSigningRewardPolicy,
 } from '@st/core';
 import { Gift } from 'lucide-react';
 import { appV2Enabled } from '@/lib/app-v2';
@@ -68,7 +68,7 @@ export default async function ReviewStep({ params }: { params: Promise<{ id: str
   const popup = await appV2Enabled();
   const reward =
     popup && s.requireAccountSignIn && !selfSign
-      ? rewardFor(await getSigningRewardPolicy(db()), recipients, data.user.email)
+      ? rewardFor(await getEffectiveSigningRewardPolicy(db()), recipients, data.user.email)
       : null;
 
   const edit = (step: string) => (

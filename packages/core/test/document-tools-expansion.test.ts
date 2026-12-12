@@ -411,7 +411,8 @@ describe('sessions, charging and favorites', () => {
     try {
       const s = await session('watermark', [{ name: 'doc.pdf', bytes: await textPdf([['a']]) }]);
       const q = await quoteToolRun(db, { userId: owner }, s.id, {}, OPTS);
-      expect(q.credits).toBe(10);
+      expect(q.credits).toBe(1);
+      expect(q.explanation).toBe('1 credit');
       expect(q.charged).toBe(true);
       const params = {
         params: {
@@ -430,13 +431,13 @@ describe('sessions, charging and favorites', () => {
       await buyCredits(500);
       const before = await balance();
       const r = await runTool(db, storage, { userId: owner }, s.id, params, {}, OPTS);
-      expect(r.creditsCharged).toBe(10);
+      expect(r.creditsCharged).toBe(1);
       expect(r.operation.chargeMethod).toBe('credits');
-      expect(await balance()).toBe(before - 10);
+      expect(await balance()).toBe(before - 1);
       // A retry with the same run id returns the same result without charging again.
       const again = await runTool(db, storage, { userId: owner }, s.id, params, {}, OPTS);
       expect(again.replay).toBe(true);
-      expect(await balance()).toBe(before - 10);
+      expect(await balance()).toBe(before - 1);
 
       // A failed run releases its reservation.
       const bad = await session('protect', [{ name: 'doc.pdf', bytes: await textPdf([['a']]) }]);

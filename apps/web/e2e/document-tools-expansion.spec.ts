@@ -50,7 +50,7 @@ test('document tools expansion: tabs, favorites, credits, continue, redact and A
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Redact PDF' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Compress PDF' })).toHaveCount(0);
-  await expect(page.getByText('10 Credits = $0.10')).toBeVisible();
+  await expect(page.getByText('1 Credit = $1.00')).toBeVisible();
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/10-landing.png`, fullPage: true });
 
   // No credits: the run is refused and "Need More Credits?" keeps the session.
@@ -62,7 +62,7 @@ test('document tools expansion: tabs, favorites, credits, continue, redact and A
     buffer: await textPdf(['Business plan']),
   });
   await expect(page.getByText('plan.pdf')).toBeVisible();
-  await expect(page.getByTestId('tool-cost')).toContainText('Use 10 Document Credits');
+  await expect(page.getByTestId('tool-cost')).toContainText('Use 1 Document Credit');
   await page.getByRole('button', { name: /Add Watermark/ }).click();
   await expect(page.getByRole('heading', { name: 'Need More Credits?' })).toBeVisible();
   await page.keyboard.press('Escape');
@@ -80,7 +80,7 @@ test('document tools expansion: tabs, favorites, credits, continue, redact and A
   await page.getByRole('button', { name: /Page Numbers/ }).click();
   await expect(page).toHaveURL(/\/app\/tools\/page-numbers\?session=/, { timeout: 30_000 });
   await expect(page.getByText(/plan \(watermarked\)\.pdf/)).toBeVisible();
-  await expect(page.getByTestId('tool-cost')).toContainText('Balance 90');
+  await expect(page.getByTestId('tool-cost')).toContainText('Balance 99');
   await page.getByRole('button', { name: /Add Page Numbers/ }).click();
   await expect(page.getByRole('heading', { name: 'Your result is ready' })).toBeVisible();
 

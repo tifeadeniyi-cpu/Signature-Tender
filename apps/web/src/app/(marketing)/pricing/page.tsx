@@ -35,7 +35,7 @@ function pricingFaq(singlePrice: string | null, creditsExpire: boolean | null) {
     },
     {
       q: 'How much is one Document Credit worth?',
-      a: 'One Document Credit has a $0.10 USD reference purchase value, or an approved local equivalent. It is a prepaid service unit, not cash, and cannot be redeemed for money.',
+      a: 'One Document Credit has a $1.00 USD purchase value, or an approved local equivalent. It is a prepaid service unit, not cash, and cannot be redeemed for money.',
     },
     {
       q: 'Can I use credits for both document tools and eSignatures?',
@@ -43,7 +43,7 @@ function pricingFaq(singlePrice: string | null, creditsExpire: boolean | null) {
     },
     {
       q: 'How many credits does each tool require?',
-      a: 'Each tool shows its credit cost before you confirm. The proposed standard costs are 10 to 20 credits per task; any page or size limits are shown first.',
+      a: 'Each tool shows its credit cost before you confirm. Most tasks cost 1 to 3 credits. OCR, translation and AI tools are priced by pages or words, and the exact cost is shown before you run them.',
     },
     {
       q: 'Do credits expire?',

@@ -1,11 +1,19 @@
 'use client';
-import { useActionState, useId, useState } from 'react';
+import Image from 'next/image';
+import { useActionState, useEffect, useId, useState } from 'react';
 import { Lock } from 'lucide-react';
-import { formatCreditMoney as formatMoney, priceForCredits } from '@st/core/credits/rates';
+import {
+  amountProblem,
+  creditsForAmount,
+  formatCreditMoney as formatMoney,
+  priceForCredits,
+  type CreditRate,
+} from '@st/core/credits/rates';
 import { buyDocumentCreditsAction } from '@/app/app/billing/actions';
 import { Button } from '@/components/ui/button';
 import { Alert } from '@/components/ui/feedback';
 import { Modal } from '@/components/ui/modal';
+import { BRAND_ASSETS } from '@/lib/brand-assets';
 import { cn } from '@/lib/cn';
 
 export interface BuyRate {
@@ -15,165 +23,298 @@ export interface BuyRate {
   maxCredits: number;
   allowCustom: boolean;
   headline: string;
+  reviewAboveCredits?: number | null;
+  /** Preset amounts (Founder Admin), in display order. */
   options: { credits: number; amountMinor: number }[];
+  packages?: number[];
 }
 
 const fmt = (n: number) => n.toLocaleString('en-US');
+const CUSTOM_KEY = 'st.buyCredits.custom';
 
-/** Radio list of packages (and a custom quantity for organizations), with a server action CTA. */
+function asRate(rate: BuyRate): CreditRate {
+  return {
+    id: '',
+    currency: rate.currency,
+    per100Minor: rate.per100Minor,
+    minCredits: rate.minCredits,
+    maxCredits: rate.maxCredits,
+    packages: rate.packages ?? rate.options.map((o) => o.credits),
+    allowCustom: rate.allowCustom,
+    reviewAboveCredits: rate.reviewAboveCredits ?? null,
+  };
+}
+
+/** Whole-unit price labels ("$10") for presets; cents only when needed ("£7.50"). */
+function presetLabel(minor: number, currency: string) {
+  const s = formatMoney(minor, currency);
+  return s.endsWith('.00') ? s.slice(0, -3) : s;
+}
+
+/**
+ * Six cards: the preset amounts plus Custom Amount; the summary beside them. The browser shows the
+ * arithmetic; the server recomputes credits and price from the published rate before checkout.
+ */
 function PurchaseForm({
   rate,
-  custom,
-  defaultCredits,
   returnPath,
   disabled,
   disabledReason,
   compact,
   accountName,
   available,
-  onChosen,
+  onCancel,
 }: {
   rate: BuyRate;
-  custom: boolean;
-  defaultCredits: number;
   returnPath?: string;
   disabled?: boolean;
   disabledReason?: string;
   compact?: boolean;
   accountName?: string;
   available?: number;
-  onChosen?: (n: number) => void;
+  onCancel?: () => void;
 }) {
-  const [credits, setCredits] = useState(defaultCredits);
+  const r = asRate(rate);
+  const presets = rate.options;
+  const [choice, setChoice] = useState<number | 'custom'>(presets[0]?.credits ?? 'custom');
   const [customText, setCustomText] = useState('');
-  const [useCustom, setUseCustom] = useState(false);
   const [state, act, pending] = useActionState(buyDocumentCreditsAction, null);
   const id = useId();
-  const qty = useCustom ? Number(customText.replace(/,/g, '')) : credits;
-  const valid =
-    Number.isInteger(qty) && qty >= rate.minCredits && qty <= rate.maxCredits && qty > 0;
-  const amount = valid ? priceForCredits(rate, qty) : 0;
-  const shown = compact ? rate.options.slice(0, 6) : rate.options;
+
+  // Returning to an unfinished custom purchase reopens it; otherwise the first preset is selected.
+  useEffect(() => {
+    try {
+      const saved = sessionStorage.getItem(CUSTOM_KEY);
+      if (saved) {
+        // Read after mount (sessionStorage does not exist on the server).
+        // eslint-disable-next-line react-hooks/set-state-in-effect
+        setCustomText(saved);
+        setChoice('custom');
+      }
+    } catch {
+      /* storage unavailable: start from the first preset */
+    }
+  }, []);
+  useEffect(() => {
+    try {
+      if (choice === 'custom' && customText) sessionStorage.setItem(CUSTOM_KEY, customText);
+    } catch {
+      /* ignore */
+    }
+  }, [choice, customText]);
+
+  const customMinor = Math.round(
+    Number(
+      customText
+        .trim()
+        .replace(/[,\s]/g, '')
+        .replace(/^(?:[A-Z]{1,3})?[$£€]/, ''),
+    ) * 100,
+  );
+  const problem = choice === 'custom' ? amountProblem(r, customText) : null;
+  const credits =
+    choice === 'custom' ? (problem ? 0 : creditsForAmount(r, customMinor)) : (choice as number);
+  const subtotal = credits ? priceForCredits(r, credits) : 0;
+  const rounded = choice === 'custom' && !problem && subtotal !== customMinor;
+  const valid = credits > 0 && !problem;
+
+  const symbol = formatMoney(0, rate.currency).replace(/[\d.,\s]/g, '');
+  const summary: [string, string][] = [
+    ...(accountName ? ([['Billing account', accountName]] as [string, string][]) : []),
+    ['Selected amount', valid ? formatMoney(subtotal, rate.currency) : '—'],
+    ['Credit conversion rate', rate.headline],
+    ['Credits to receive', valid ? fmt(credits) : '—'],
+    ...(available !== undefined
+      ? ([
+          ['Current credit balance', fmt(available)],
+          ['New balance after purchase', valid ? fmt(available + credits) : '—'],
+        ] as [string, string][])
+      : []),
+    ['Subtotal', valid ? formatMoney(subtotal, rate.currency) : '—'],
+    ['Tax', 'Not charged'],
+    ['Total due', valid ? `${formatMoney(subtotal, rate.currency)} ${rate.currency}` : '—'],
+  ];
+
   return (
-    <form action={act} className="flex flex-col gap-3">
-      <input type="hidden" name="credits" value={valid ? qty : ''} />
+    <form
+      action={act}
+      onSubmit={() => {
+        try {
+          sessionStorage.removeItem(CUSTOM_KEY);
+        } catch {
+          /* ignore */
+        }
+      }}
+      className={cn('grid gap-5', !compact && 'md:grid-cols-[minmax(0,1fr)_280px]')}
+    >
+      {choice === 'custom' ? (
+        <input type="hidden" name="amountMinor" value={valid ? subtotal : ''} />
+      ) : (
+        <input type="hidden" name="credits" value={valid ? credits : ''} />
+      )}
       {returnPath ? <input type="hidden" name="returnPath" value={returnPath} /> : null}
-      <fieldset>
-        <legend className="sr-only">Credit package</legend>
-        <div className={cn('grid gap-2', compact ? 'grid-cols-1' : 'sm:grid-cols-2')}>
-          {shown.map((o) => {
-            const on = !useCustom && credits === o.credits;
+      <fieldset className="flex flex-col gap-3">
+        <legend className="sr-only">Purchase amount</legend>
+        <div className={cn('grid gap-3', compact ? 'grid-cols-3' : 'grid-cols-2 sm:grid-cols-3')}>
+          {presets.map((o) => {
+            const on = choice === o.credits;
             return (
               <label
                 key={o.credits}
+                data-testid={`preset-${o.credits}`}
                 className={cn(
-                  'flex cursor-pointer items-center justify-between rounded-xl border px-3 py-2.5 text-sm',
-                  on
-                    ? 'border-blue-700 bg-blue-50 ring-1 ring-blue-700'
-                    : 'border-border bg-white hover:bg-slate-50',
+                  'flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 bg-white px-3 text-center transition-colors',
+                  compact ? 'py-2' : 'py-4',
+                  on ? 'border-gold bg-ivory shadow-card' : 'border-border hover:border-soft-gold',
                 )}
               >
-                <span className="flex items-center gap-2">
-                  <input
-                    type="radio"
-                    name={`${id}-pkg`}
-                    checked={on}
-                    onChange={() => {
-                      setUseCustom(false);
-                      setCredits(o.credits);
-                      onChosen?.(o.credits);
-                    }}
-                    className="accent-blue-700"
-                  />
-                  <span className="font-semibold text-heading">{fmt(o.credits)} Credits</span>
+                <input
+                  type="radio"
+                  name={`${id}-amount`}
+                  className="sr-only"
+                  checked={on}
+                  onChange={() => setChoice(o.credits)}
+                />
+                <span className={cn('font-display text-heading', compact ? 'text-lg' : 'text-2xl')}>
+                  {presetLabel(o.amountMinor, rate.currency)}
                 </span>
-                <span className="tabular-nums">{formatMoney(o.amountMinor, rate.currency)}</span>
+                <span className="text-xs text-slate-text">{fmt(o.credits)} credits</span>
               </label>
             );
           })}
-          {custom && rate.allowCustom ? (
+          {rate.allowCustom ? (
             <label
+              data-testid="preset-custom"
               className={cn(
-                'flex items-center gap-2 rounded-xl border px-3 py-2.5 text-sm',
-                useCustom
-                  ? 'border-blue-700 bg-blue-50 ring-1 ring-blue-700'
-                  : 'border-border bg-white',
+                'flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 bg-white px-3 text-center transition-colors',
+                compact ? 'py-2' : 'py-4',
+                choice === 'custom'
+                  ? 'border-gold bg-ivory shadow-card'
+                  : 'border-border hover:border-soft-gold',
               )}
             >
               <input
                 type="radio"
-                name={`${id}-pkg`}
-                checked={useCustom}
-                onChange={() => setUseCustom(true)}
-                className="accent-blue-700"
+                name={`${id}-amount`}
+                className="sr-only"
+                checked={choice === 'custom'}
+                onChange={() => setChoice('custom')}
               />
-              <span className="font-semibold text-heading">Custom</span>
-              <input
-                inputMode="numeric"
-                aria-label="Custom number of credits"
-                placeholder={`${fmt(rate.minCredits)}–${fmt(rate.maxCredits)}`}
-                value={customText}
-                onFocus={() => setUseCustom(true)}
-                onChange={(e) => setCustomText(e.target.value)}
-                className="w-full min-w-0 rounded-md border border-border px-2 py-1 text-sm"
-              />
+              <span className={cn('font-display text-heading', compact ? 'text-lg' : 'text-2xl')}>
+                Custom
+              </span>
+              <span className="text-xs text-slate-text">Your amount</span>
             </label>
           ) : null}
         </div>
+        {choice === 'custom' ? (
+          <div className="flex flex-col gap-1">
+            <label className="flex flex-col gap-1 text-sm">
+              <span className="font-semibold text-heading">
+                Custom purchase amount ({rate.currency})
+              </span>
+              <span className="flex items-center rounded-lg border border-border bg-white focus-within:border-primary">
+                <span className="pl-3 text-slate-text">{symbol}</span>
+                <input
+                  inputMode="decimal"
+                  autoComplete="off"
+                  aria-label="Custom purchase amount"
+                  aria-invalid={Boolean(customText && problem)}
+                  placeholder={formatMoney(
+                    priceForCredits(r, rate.minCredits),
+                    rate.currency,
+                  ).replace(symbol, '')}
+                  value={customText}
+                  onChange={(e) => setCustomText(e.target.value)}
+                  className="h-11 w-full min-w-0 rounded-lg bg-transparent px-2 text-base outline-none"
+                />
+              </span>
+            </label>
+            <p className="text-xs text-slate-text">
+              Minimum {formatMoney(priceForCredits(r, rate.minCredits), rate.currency)}
+              {' · '}maximum {formatMoney(priceForCredits(r, rate.maxCredits), rate.currency)}.
+              Whole credits only.
+            </p>
+            {customText && problem ? (
+              <p className="text-sm text-error" role="alert">
+                {problem}
+              </p>
+            ) : null}
+            {rounded ? (
+              <p className="text-xs text-slate-text">
+                {formatMoney(customMinor, rate.currency)} buys {fmt(credits)} whole credits, so you
+                pay {formatMoney(subtotal, rate.currency)}.
+              </p>
+            ) : null}
+          </div>
+        ) : null}
       </fieldset>
-      {useCustom && customText && !valid ? (
-        <p className="text-sm text-error" role="alert">
-          Enter a whole number from {fmt(rate.minCredits)} to {fmt(rate.maxCredits)}.
-        </p>
-      ) : null}
-      {!compact ? (
-        <dl className="grid grid-cols-2 gap-x-4 gap-y-1 rounded-xl bg-slate-50 p-3 text-sm">
-          {accountName ? (
-            <>
-              <dt className="text-slate-text">Receiving account</dt>
-              <dd className="text-right font-semibold text-heading">{accountName}</dd>
-            </>
-          ) : null}
-          <dt className="text-slate-text">Credits being purchased</dt>
-          <dd className="text-right font-semibold text-heading">{valid ? fmt(qty) : '—'}</dd>
-          <dt className="text-slate-text">Reference rate</dt>
-          <dd className="text-right">{rate.headline}</dd>
-          <dt className="text-slate-text">Subtotal</dt>
-          <dd className="text-right tabular-nums">
-            {valid ? formatMoney(amount, rate.currency) : '—'}
-          </dd>
-          <dt className="text-slate-text">Taxes</dt>
-          <dd className="text-right">Calculated at checkout where applicable</dd>
-          {available !== undefined && valid ? (
-            <>
-              <dt className="text-slate-text">Balance after purchase</dt>
-              <dd className="text-right">{fmt(available + qty)} credits</dd>
-            </>
-          ) : null}
+
+      <aside
+        aria-label="Purchase summary"
+        className={cn(
+          'flex flex-col gap-3 rounded-2xl border border-border bg-ivory p-4',
+          compact && 'bg-white',
+        )}
+      >
+        {!compact ? <h3 className="font-semibold text-heading">Purchase summary</h3> : null}
+        <dl className="grid grid-cols-[1fr_auto] gap-x-3 gap-y-1.5 text-sm">
+          {(compact
+            ? summary.filter(([k]) => ['Credits to receive', 'Total due'].includes(k))
+            : summary
+          ).map(([k, v]) => (
+            <div key={k} className="contents">
+              <dt
+                className={cn('text-slate-text', k === 'Total due' && 'font-semibold text-heading')}
+              >
+                {k}
+              </dt>
+              <dd
+                className={cn(
+                  'text-right tabular-nums text-heading',
+                  k === 'Total due' && 'font-semibold',
+                )}
+                data-testid={
+                  k === 'Total due'
+                    ? 'total-due'
+                    : k === 'Credits to receive'
+                      ? 'credits-to-receive'
+                      : undefined
+                }
+              >
+                {v}
+              </dd>
+            </div>
+          ))}
         </dl>
-      ) : null}
-      <Button type="submit" variant="primary" loading={pending} disabled={disabled || !valid}>
-        <Lock className="size-4" aria-hidden />{' '}
-        {compact ? `Purchase ${valid ? fmt(qty) : ''} Credits` : 'Continue to Secure Checkout'}
-      </Button>
-      {disabled && disabledReason ? (
-        <p className="text-xs text-slate-text">{disabledReason}</p>
-      ) : null}
-      <p className="text-xs text-slate-text">
-        Minimum purchase {fmt(rate.minCredits)} credits. Every package has the same rate. Credits
-        are not cash and cannot be withdrawn.
-      </p>
-      {state && !state.ok ? <Alert tone="error">{state.message}</Alert> : null}
+        <div className="flex flex-col gap-2">
+          <Button type="submit" variant="gold" loading={pending} disabled={disabled || !valid}>
+            <Lock className="size-4" aria-hidden /> Continue to Secure Checkout
+          </Button>
+          {onCancel ? (
+            <Button type="button" variant="secondary" onClick={onCancel}>
+              Cancel
+            </Button>
+          ) : null}
+        </div>
+        {disabled && disabledReason ? (
+          <p className="text-xs text-slate-text">{disabledReason}</p>
+        ) : null}
+        <p className="text-xs text-slate-text">
+          Secure payment by Stripe. Credits are added when the payment is confirmed. They are not
+          cash and cannot be withdrawn or transferred.
+        </p>
+        {state && !state.ok ? <Alert tone="error">{state.message}</Alert> : null}
+      </aside>
     </form>
   );
 }
 
-/** The right-hand Purchase Credits card (compact) with a link into the full modal. */
+/** The right-hand Purchase Credits card on the billing page. */
 export function PurchasePanel({
   title,
   description,
   rate,
-  custom,
   disabled,
   disabledReason,
   accountName,
@@ -182,15 +323,13 @@ export function PurchasePanel({
   title: string;
   description: string;
   rate: BuyRate;
-  custom: boolean;
+  custom?: boolean;
   disabled?: boolean;
   disabledReason?: string;
   accountName: string;
   available: number;
 }) {
   const [open, setOpen] = useState(false);
-  const start =
-    rate.options.find((o) => o.credits === 1000)?.credits ?? rate.options[0]?.credits ?? 100;
   return (
     <section
       aria-labelledby="buy-credits-title"
@@ -200,16 +339,9 @@ export function PurchasePanel({
         {title}
       </h2>
       <p className="mt-1 text-sm">{description}</p>
-      <p className="mt-2 text-sm font-semibold text-blue-800">{rate.headline}</p>
+      <p className="mt-2 text-sm font-semibold text-heading">{rate.headline}</p>
       <div className="mt-3">
-        <PurchaseForm
-          rate={rate}
-          custom={false}
-          defaultCredits={start}
-          compact
-          disabled={disabled}
-          disabledReason={disabledReason}
-        />
+        <PurchaseForm rate={rate} compact disabled={disabled} disabledReason={disabledReason} />
       </div>
       {!disabled ? (
         <button
@@ -217,14 +349,13 @@ export function PurchasePanel({
           onClick={() => setOpen(true)}
           className="mt-3 text-sm font-semibold text-primary underline"
         >
-          {custom ? 'More packages or a custom amount' : 'See all packages'}
+          Open the full purchase summary
         </button>
       ) : null}
       <BuyCreditsModal
         open={open}
         onClose={() => setOpen(false)}
         rate={rate}
-        custom={custom}
         accountName={accountName}
         available={available}
       />
@@ -236,7 +367,6 @@ export function BuyCreditsModal({
   open,
   onClose,
   rate,
-  custom,
   accountName,
   available,
   returnPath,
@@ -244,46 +374,43 @@ export function BuyCreditsModal({
   open: boolean;
   onClose: () => void;
   rate: BuyRate;
-  custom: boolean;
+  custom?: boolean;
   accountName: string;
   available: number;
   returnPath?: string;
 }) {
   return (
-    <Modal open={open} onClose={onClose} title="Buy Document Credits" titleId="buy-dc-title">
-      <dl className="mb-4 grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
-        <div>
-          <dt className="text-slate-text">Billing account</dt>
-          <dd className="font-semibold text-heading">{accountName}</dd>
-        </div>
-        <div>
-          <dt className="text-slate-text">Available credits</dt>
-          <dd className="font-semibold text-heading">{fmt(available)}</dd>
-        </div>
-        <div>
-          <dt className="text-slate-text">Conversion rate</dt>
-          <dd className="font-semibold text-heading">{rate.headline}</dd>
-        </div>
-        <div>
-          <dt className="text-slate-text">Currency</dt>
-          <dd className="font-semibold text-heading">{rate.currency}</dd>
-        </div>
-      </dl>
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="Buy Document Credits"
+      titleId="buy-dc-title"
+      size="lg"
+    >
+      <div className="mb-4 flex flex-col gap-2">
+        <Image
+          src={BRAND_ASSETS.primary.src}
+          width={BRAND_ASSETS.primary.width}
+          height={BRAND_ASSETS.primary.height}
+          alt={BRAND_ASSETS.primary.alt}
+          className="h-8 w-auto self-start"
+        />
+        <p className="text-sm">
+          Choose a package or enter a custom amount to power your document tools.
+        </p>
+      </div>
       <PurchaseForm
         rate={rate}
-        custom={custom}
-        defaultCredits={
-          rate.options.find((o) => o.credits === 1000)?.credits ?? rate.options[0]?.credits ?? 100
-        }
         accountName={accountName}
         available={available}
         returnPath={returnPath}
+        onCancel={onClose}
       />
     </Modal>
   );
 }
 
-/** A plain button that opens the purchase modal (used in headers and other tabs). */
+/** A plain button that opens the purchase pop-up (used in headers and other tabs). */
 export function BuyCreditsButton(
   props: Omit<Parameters<typeof BuyCreditsModal>[0], 'open' | 'onClose'> & {
     label?: string;
@@ -292,7 +419,7 @@ export function BuyCreditsButton(
   },
 ) {
   const [open, setOpen] = useState(false);
-  const { label = 'Purchase Credits', variant = 'primary', disabled, ...rest } = props;
+  const { label = 'Buy Credits', variant = 'gold', disabled, ...rest } = props;
   return (
     <>
       <Button type="button" variant={variant} disabled={disabled} onClick={() => setOpen(true)}>

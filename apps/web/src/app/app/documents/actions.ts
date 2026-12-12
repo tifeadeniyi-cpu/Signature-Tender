@@ -14,6 +14,7 @@ import {
   isFeatureEnabled,
   sendForSignature,
   sendPaidRequest,
+  payRequestWithDocumentCredits,
   cancelRequest,
   finalizeRequest,
   verifyRequestIntegrity,
@@ -297,6 +298,47 @@ export async function sendWithCreditAction(
   }
   revalidatePath(`/app/documents/${documentId}`);
   return { ok: true, message: 'Sent. Recipients have been emailed their links.' };
+}
+
+/** Sends a request that is waiting for payment, paid with Document Credits (2 by default). */
+export async function sendWithDocumentCreditsAction(
+  documentId: string,
+  requestId: string,
+  _prev: ActionState,
+): Promise<ActionState> {
+  kickWebhooks();
+  const user = await requireUser();
+  try {
+    const sent = await payRequestWithDocumentCredits(
+      db(),
+      { userId: user.id },
+      requestId,
+      {
+        liveSendingEnabled: await liveSendingEnabled(),
+        creditsEnabled: await isFeatureEnabled(
+          db(),
+          'universal_document_credits_enabled',
+          env().APP_ENV,
+        ),
+      },
+      await requestMeta(),
+    );
+    await sendInvitations(sent.invitations, {
+      title: sent.title,
+      senderName: sent.senderName,
+      workspaceName: sent.workspaceName,
+      message: sent.emailMessage,
+      isTest: false,
+      workspaceId: sent.workspaceId,
+    });
+    revalidatePath(`/app/documents/${documentId}`);
+    return {
+      ok: true,
+      message: `Sent for ${sent.credits} Document Credits. Recipients have been emailed their links.`,
+    };
+  } catch (err) {
+    return toActionError(err);
+  }
 }
 
 export async function cancelRequestAction(

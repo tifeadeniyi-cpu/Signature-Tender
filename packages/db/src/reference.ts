@@ -307,7 +307,7 @@ export const FEATURE_FLAGS = [
   {
     key: 'universal_document_credits_enabled',
     description:
-      'Universal Document Credits (10 credits = $0.10), separate from signing credits. Staging only.',
+      'Universal Document Credits (1 credit = $1.00), separate from signing credits. Staging only.',
     enabled: true,
     environments: ['development', 'test', 'staging'],
   },

@@ -23,8 +23,13 @@ import {
 } from './catalog';
 import { withBillingSystem } from '@st/db';
 import type { CreditSettings } from '../credits/rates';
+import type { ServicePricing, UsageUnits } from '../credits/pricing';
+import { pdfToText } from './convert';
 import {
+  activeServicePricing,
+  quoteServiceCredits,
   billingAccess,
+  buyRateFor,
   docBalances,
   getCreditSettings,
   redeemDocumentCredits,
@@ -508,24 +513,74 @@ export async function getToolsAdmin(db: Database): Promise<ToolsAdminSettings> {
   };
 }
 
-/** Credits a run costs: the tool's service cost, plus a page surcharge for metered providers. */
-export function quoteCredits(
+/** Base credits of a tool in a price list (catalog cards). */
+export function toolBaseCredits(
+  pricing: ServicePricing,
   def: ToolDef,
-  pages: number,
-  costs: CreditSettings,
-  admin: ToolsAdminSettings,
+  costs?: CreditSettings,
 ): number {
-  const base =
-    costs.serviceCosts.find((c) => c.service === def.slug)?.credits ?? def.plannedCredits ?? 0;
-  if (def.provider === 'built_in' || base === 0) return base;
-  const s = admin.pageSurcharge;
-  const extra = Math.max(0, pages - s.includedPages);
-  return base + (extra > 0 ? Math.ceil(extra / Math.max(1, s.blockPages)) * s.perBlock : 0);
+  const p = pricing.prices.find((x) => x.service === def.slug && x.active);
+  if (p) return Math.max(p.credits, p.minCredits);
+  return (
+    costs?.serviceCosts.find((c) => c.service === def.slug)?.credits ?? def.plannedCredits ?? 0
+  );
+}
+
+/**
+ * Usage units for a session's run: pages and files from the working files, and words or
+ * characters (read from the PDFs' text) when the tool is priced per word or character.
+ */
+export async function measureToolUnits(
+  db: Database,
+  storage: ObjectStorage | undefined,
+  def: ToolDef,
+  session: Pick<ToolSession, 'inputs'>,
+): Promise<UsageUnits> {
+  const units: UsageUnits = {
+    pages: session.inputs.reduce((n, f) => n + f.pageCount, 0),
+    files: session.inputs.length,
+  };
+  const pricing = await activeServicePricing(db);
+  const price = pricing.prices.find((p) => p.service === def.slug);
+  if (storage && price && (price.unit === 'word' || price.unit === 'character')) {
+    let words = 0;
+    let characters = 0;
+    for (const f of session.inputs) {
+      if ((f.contentType ?? 'application/pdf') !== 'application/pdf' || !f.pageCount) continue;
+      const t = await pdfToText(await readRef(storage, f)).catch(() => null);
+      if (!t) continue;
+      const body = t.text.replace(/--- Page \d+ ---/g, ' ');
+      words += (body.match(/\S+/g) ?? []).length;
+      characters += body.replace(/\s/g, '').length;
+    }
+    units.words = words;
+    units.characters = characters;
+  }
+  return units;
+}
+
+/** The credits a run costs, from the active service price version. */
+export async function quoteToolCredits(
+  db: Database,
+  def: ToolDef,
+  units: UsageUnits,
+  costs?: CreditSettings,
+) {
+  const fallback =
+    costs?.serviceCosts.find((c) => c.service === def.slug)?.credits ?? def.plannedCredits ?? 0;
+  return quoteServiceCredits(db, def.slug, units, fallback);
 }
 
 export interface ToolQuote {
   tool: string;
   credits: number;
+  /** How the amount was worked out, e.g. "3 credits; includes 20 pages; 1 more per 10 pages". */
+  explanation: string;
+  unit: string;
+  units: number;
+  /** Set when the job is larger than the tool accepts at this price. */
+  overLimit: string | null;
+  priceVersionId: string | null;
   /** Credits are charged for this run (Document Credits are on and the output is real). */
   charged: boolean;
   /** USD cents for Pay Once, or null when it is not offered for this tool. */
@@ -538,12 +593,16 @@ export interface ToolQuote {
   /** External provider mode for this run: live, a labelled mock, or not available. */
   providerMode: 'live' | 'mock' | 'unavailable' | null;
   sendsToThirdParty: boolean;
+  /** The account's purchase rate and presets, for "Need More Credits?". */
+  buyRate: Awaited<ReturnType<typeof buyRateFor>> | null;
 }
 
 export interface RunOptions {
   env?: AppEnv;
   providerEnv?: ProviderEnv;
   fetch?: typeof fetch;
+  /** Lets quotes read the files' text when a tool is priced per word (translation). */
+  storage?: ObjectStorage;
 }
 
 function providerEnvFor(opts: RunOptions): ProviderEnv {
@@ -579,8 +638,9 @@ export async function quoteToolRun(
   const session = await getToolSession(db, actor, sessionId);
   const def = sessionTool(session);
   const [costs, admin] = await Promise.all([getCreditSettings(db), getToolsAdmin(db)]);
-  const pages = session.inputs.reduce((n, f) => n + f.pageCount, 0);
-  const credits = quoteCredits(def, pages, costs, admin);
+  const units = await measureToolUnits(db, opts.storage, def, session);
+  const q = await quoteToolCredits(db, def, units, costs);
+  const credits = q.credits;
   const env = providerEnvFor(opts);
   const tool = session.tool as WorkspaceTool;
   const provider = (ENGINE_TOOLS as string[]).includes(tool)
@@ -608,6 +668,11 @@ export async function quoteToolRun(
   return {
     tool: def.slug,
     credits,
+    explanation: q.explanation,
+    unit: q.unit,
+    units: q.units,
+    overLimit: q.overLimit,
+    priceVersionId: q.priceVersionId,
     charged: creditsOn && mode !== 'mock' && credits > 0,
     oneTimeCents: admin.oneTimeCents[def.slug] ?? null,
     paidOnce: Boolean(await unusedPayOnce(db, actor, session.id)),
@@ -616,6 +681,7 @@ export async function quoteToolRun(
     provider: def.provider,
     providerMode: mode,
     sendsToThirdParty: mode === 'live',
+    buyRate: creditsOn ? await buyRateFor(db, session.workspaceId).catch(() => null) : null,
   };
 }
 
@@ -735,8 +801,11 @@ export async function runTool(
     if (!paymentId) throw new AppError('conflict', 'Pay Once has not been completed for this run.');
     chargeMethod = 'pay_once';
   } else if (creditsOn) {
-    const [costs, admin] = await Promise.all([getCreditSettings(db), getToolsAdmin(db)]);
-    quoted = quoteCredits(def, inputPages, costs, admin);
+    const costs = await getCreditSettings(db);
+    const units = await measureToolUnits(db, storage, def, session);
+    const q = await quoteToolCredits(db, def, units, costs);
+    if (q.overLimit) throw new AppError('invalid', q.overLimit);
+    quoted = q.credits;
     if (quoted > 0) {
       const hold = await reserveDocumentCredits(db, actor, session.workspaceId, {
         service: def.slug,
@@ -744,6 +813,8 @@ export async function runTool(
         referenceType: 'tool_session',
         referenceId: session.id,
         idempotencyKey: `tool:${session.id}:${runId ?? operationId}`,
+        priceVersionId: q.priceVersionId,
+        units: units as Record<string, number>,
       });
       if (hold.status === 'consumed') {
         // Same run id already charged (e.g. lost response): never charge twice.

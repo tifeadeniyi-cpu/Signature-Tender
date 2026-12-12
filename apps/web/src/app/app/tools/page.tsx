@@ -11,7 +11,8 @@ import {
   listToolActivity,
   listToolFavorites,
   purgeExpiredToolSessions,
-  quoteCredits,
+  activeServicePricing,
+  toolBaseCredits,
   TOOLS,
   toolAvailable,
 } from '@st/core';
@@ -57,6 +58,7 @@ export default async function DocumentToolsPage({
     isFeatureEnabled(db(), 'universal_document_credits_enabled', env().APP_ENV),
     getToolsCreditCard(db(), actor, ws),
   ]);
+  const pricing = await activeServicePricing(db());
 
   const cards: ToolCard[] = TOOLS.map((t) => ({
     slug: t.slug,
@@ -70,7 +72,7 @@ export default async function DocumentToolsPage({
     icon: t.icon,
     iconColor: t.iconColor,
     beta: Boolean(t.beta),
-    credits: t.workspace ? quoteCredits(t, 0, costs, admin) || null : null,
+    credits: t.workspace ? toolBaseCredits(pricing, t, costs) || null : null,
     charged: creditsOn,
     oneTimeCents: admin.oneTimeCents[t.slug] ?? null,
   }));

@@ -10,6 +10,7 @@ import {
   getCreditSettings,
   redeemDocumentCredits,
   reserveDocumentCredits,
+  quoteServiceCredits,
 } from '../credits/service';
 import { formatCreditMoney } from '../credits/rates';
 import type { ObjectStorage } from '../storage';
@@ -283,7 +284,11 @@ export async function selfSignQuote(
   opts: { creditsEnabled: boolean },
 ): Promise<SelfSignQuote> {
   const settings = await getCreditSettings(db);
-  const svc = settings.serviceCosts.find((c) => c.service === SELF_SIGN_SERVICE);
+  const base = settings.serviceCosts.find((c) => c.service === SELF_SIGN_SERVICE);
+  const q = base
+    ? await quoteServiceCredits(db, SELF_SIGN_SERVICE, { pages: 1 }, base.credits)
+    : null;
+  const svc = base && q ? { ...base, credits: q.credits } : base;
   const { complimentary, price } = await withActor(db, actor, async (tx) => ({
     complimentary: (await getBalances(tx, workspaceId)).unlimited,
     price: await selfSignPrice(tx),
@@ -704,14 +709,19 @@ export async function signSelfDocument(
         if (!opts.creditsEnabled)
           throw new AppError('forbidden', 'Paying with Document Credits is not available here.');
         const settings = await getCreditSettings(db);
-        const cost = settings.serviceCosts.find((c) => c.service === SELF_SIGN_SERVICE)?.credits;
-        if (!cost) throw new AppError('conflict', 'Self-signing has no credit price configured.');
+        const fallback = settings.serviceCosts.find(
+          (c) => c.service === SELF_SIGN_SERVICE,
+        )?.credits;
+        const q = await quoteServiceCredits(db, SELF_SIGN_SERVICE, { pages: 1 }, fallback ?? 0);
+        if (!q.credits)
+          throw new AppError('conflict', 'Self-signing has no credit price configured.');
         const hold = await reserveDocumentCredits(db, actor, w.document.workspaceId, {
           service: SELF_SIGN_SERVICE,
-          credits: cost,
+          credits: q.credits,
           referenceType: 'signing_request',
           referenceId: requestId,
           idempotencyKey: `selfsign:${requestId}`,
+          priceVersionId: q.priceVersionId,
         });
         await withActor(db, actor, (tx) =>
           tx

@@ -1,4 +1,4 @@
-import { getSigningRewardPolicy } from '@st/core';
+import { getEffectiveSigningRewardPolicy } from '@st/core';
 import { appV2Enabled } from '@/lib/app-v2';
 import { db } from '@/lib/db';
 import { loadPreparation } from '@/lib/documents';
@@ -15,7 +15,11 @@ export default async function SettingsStep({ params }: { params: Promise<{ id: s
   const popup = await appV2Enabled();
   const sendPopup = popup
     ? {
-        reward: rewardFor(await getSigningRewardPolicy(db()), data.recipients, data.user.email),
+        reward: rewardFor(
+          await getEffectiveSigningRewardPolicy(db()),
+          data.recipients,
+          data.user.email,
+        ),
         defaultSubject: `Please sign: ${data.document.title}`,
       }
     : undefined;

@@ -64,6 +64,8 @@ export * from './credits/rates';
 export * from './credits/service';
 export * from './credits/dashboard';
 export * from './credits/admin';
+export * from './credits/pricing';
+export * from './credits/send-pay';
 export { seedBillingDemo } from './credits/demo-seed';
 export * from './self-sign/service';
 export * from './providers';

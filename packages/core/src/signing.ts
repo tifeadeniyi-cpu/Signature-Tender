@@ -53,6 +53,7 @@ import {
   consumeHold,
   getBalances,
   hasPaidSelfSign,
+  hasDocCreditSendHold,
   isSelfSignRecipients,
   isSelfSignRequest,
   reserveCredit,
@@ -672,11 +673,14 @@ export async function sendPaidRequest(
         : (await getBalances(tx, req.workspaceId)).unlimited
           ? 'complimentary'
           : null
-      : await reserveCredit(tx, {
+      : ((await reserveCredit(tx, {
           workspaceId: req.workspaceId,
           requestId,
           userId: actor.userId,
-        });
+        })) ??
+        // No plan request or signing credit left: paid with Document Credits instead (reserved by
+        // payRequestWithDocumentCredits). Signing credits always go first, so nothing is paid twice.
+        ((await hasDocCreditSendHold(tx, requestId)) ? ('document_credits' as const) : null));
     if (!bucket)
       throw new AppError(
         'conflict',

@@ -160,8 +160,15 @@ beforeAll(async () => {
   bob = await makeUser('rw_bob');
   ws = (await createWorkspace(db, { userId: sender }, { name: 'Sender Co' })).id;
   aliceWs = (await createWorkspace(db, { userId: alice }, { name: 'Alice' })).id;
+  // Rewards pay only once approved for the credit rate in force (Founder Admin).
+  await own.db.execute(sql`
+    insert into app_config (key, value, description)
+    select 'pricing.approvals', jsonb_build_object('rewardsRateId', id), 'test'
+    from credit_rate_versions where currency = 'USD' and status = 'published'
+    on conflict (key) do update set value = excluded.value`);
 });
 afterAll(async () => {
+  await own.db.execute(sql`delete from app_config where key = 'pricing.approvals'`);
   await own.close();
   await close();
 });
@@ -181,6 +188,26 @@ describe('sign-in signing rewards', () => {
         'me@x.test',
       ),
     ).toEqual({ eligible: 2, requester: 20, perRecipient: 10 });
+  });
+
+  it('issues nothing at a credit rate whose reward economics are not approved', async () => {
+    await own.db.execute(sql`delete from app_config where key = 'pricing.approvals'`);
+    try {
+      const { requestId, tokens } = await send([{ name: 'Alice', email: email(alice) }], true);
+      await sign(tokens[email(alice)]!, alice);
+      await finalizeRequest(db, storage, { token: tokens[email(alice)]! }, requestId);
+      expect(await fulfillSigningRewards(db, requestId)).toMatchObject({
+        skipped: 'awaiting_approval',
+        issued: 0,
+      });
+      expect(await promotional(ws)).toBe(0);
+    } finally {
+      await own.db.execute(sql`
+      insert into app_config (key, value, description)
+      select 'pricing.approvals', jsonb_build_object('rewardsRateId', id), 'test'
+      from credit_rate_versions where currency = 'USD' and status = 'published'
+      on conflict (key) do update set value = excluded.value`);
+    }
   });
 
   it('pays once per eligible signed-in signer after completion; never twice', async () => {
