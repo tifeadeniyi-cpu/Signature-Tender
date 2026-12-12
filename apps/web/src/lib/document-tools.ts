@@ -124,3 +124,32 @@ export function pdfResponse(
     },
   });
 }
+
+// ---------- Document Workspace (workflows) ----------
+
+/** Signed in, Document Tools and the Document Workspace switched on. 404 otherwise. */
+export async function workflowApiContext() {
+  const ctx = await toolsApiContext();
+  if (!ctx.flags.document_workspace_enabled) throw new AppError('not_found', 'Not found');
+  return ctx;
+}
+
+export async function documentSaveLimits() {
+  const [maxMb, maxPages] = await Promise.all([
+    getConfigValue(db(), 'limits.max_upload_mb', 25),
+    getConfigValue(db(), 'limits.max_pages', 200),
+  ]);
+  return { maxBytes: maxMb * 1024 * 1024, maxPages };
+}
+
+/** Errors a workflow run returns as JSON the workspace can act on (buy credits, re-quote). */
+export function workflowRunError(err: unknown) {
+  if (err instanceof AppError && /Not enough (eligible )?Document Credits/.test(err.message))
+    return Response.json(
+      { error: err.message, code: 'need_credits', needCredits: true },
+      { status: 402 },
+    );
+  if (err instanceof AppError && /price changed/i.test(err.message))
+    return Response.json({ error: err.message, code: 'quote_changed' }, { status: 409 });
+  return null;
+}

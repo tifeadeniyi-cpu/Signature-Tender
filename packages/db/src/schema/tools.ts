@@ -128,6 +128,9 @@ export const documentToolOperations = pgTable(
     providerCostMicros: integer('provider_cost_micros'),
     /** The catalog tool (e.g. 'watermark', 'ai-summarize'); `tool` is the processing workspace. */
     slug: text('slug'),
+    /** Set when the run was a step of a Document Workspace workflow (0052). */
+    workflowId: uuid('workflow_id'),
+    workflowStepId: uuid('workflow_step_id'),
     errorCategory: text('error_category'),
     /** Short reference for support; never contains document content. */
     errorRef: text('error_ref'),

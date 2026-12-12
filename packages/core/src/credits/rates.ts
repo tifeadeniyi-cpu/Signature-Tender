@@ -128,7 +128,7 @@ export const DEFAULT_CREDIT_SETTINGS: CreditSettings = {
       service: 'send-for-signature',
       label: 'Send for Signature',
       category: 'signing',
-      credits: 20,
+      credits: 200,
       status: 'proposed',
     },
   ],
