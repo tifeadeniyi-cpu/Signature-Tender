@@ -1,5 +1,5 @@
 'use client';
-import { useMemo, useState, useTransition } from 'react';
+import { useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/cn';
@@ -99,7 +99,7 @@ export function PriceWorkbook({
             {allPending.length
               ? `${allPending.length} change${allPending.length === 1 ? '' : 's'} waiting to be released.`
               : 'No changes waiting.'}{' '}
-            Click a price to change it.
+            Click any price in the table to change it.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -123,9 +123,11 @@ export function PriceWorkbook({
           key={`${editing.row.countryCode}:${editing.product.code}`}
           editing={editing}
           busy={pending}
+          error={message && !message.ok ? message.text : null}
           onCancel={() => setEditing(null)}
           onSave={(input) =>
             run(async () => {
+              setMessage(null);
               const r = await setPriceAction(input);
               if (r.ok) setEditing(null);
               return r;
@@ -238,7 +240,10 @@ export function PriceWorkbook({
                     <td key={p.code} className="px-1 py-1">
                       <button
                         type="button"
-                        onClick={() => setEditing({ row: r, product: p })}
+                        onClick={() => {
+                          setMessage(null);
+                          setEditing({ row: r, product: p });
+                        }}
                         className="w-full rounded px-1 py-0.5 text-left hover:bg-primary-surface"
                       >
                         <span className="sr-only">{`Change ${p.label} for ${r.name}: `}</span>
@@ -281,11 +286,13 @@ export function PriceWorkbook({
 function PriceEditor({
   editing,
   busy,
+  error,
   onCancel,
   onSave,
 }: {
   editing: Editing;
   busy: boolean;
+  error: string | null;
   onCancel: () => void;
   onSave: (input: {
     countryCode: string;
@@ -294,6 +301,7 @@ function PriceEditor({
     overage: number | null;
     includedRequests: number | null;
     reason: string;
+    release: boolean;
   }) => void;
 }) {
   const { row, product } = editing;
@@ -303,78 +311,122 @@ function PriceEditor({
   const [overage, setOverage] = useState(numeric(cell.pendingOverage ?? cell.activeOverage));
   const [allowance, setAllowance] = useState(String(cell.includedRequests ?? ''));
   const [reason, setReason] = useState('');
+  const dialog = useRef<HTMLDialogElement>(null);
+  const releaseNow = useRef(false);
+  // Open as a pop-up so the editor is in view wherever the price was clicked in the table.
+  useEffect(() => {
+    const d = dialog.current;
+    if (d && !d.open) d.showModal();
+    return () => d?.close();
+  }, []);
   return (
-    <form
-      className="flex flex-wrap items-end gap-3 rounded-2xl border border-primary bg-primary-surface p-4 text-sm"
-      onSubmit={(e) => {
-        e.preventDefault();
-        onSave({
-          countryCode: row.countryCode,
-          productCode: product.code,
-          amount: Number(amount),
-          overage: plan ? Number(overage) : null,
-          includedRequests: plan ? Number(allowance) : null,
-          reason,
-        });
-      }}
+    <dialog
+      ref={dialog}
+      onClose={onCancel}
+      aria-label={`Change ${product.label} for ${row.name}`}
+      className="m-auto w-[min(40rem,calc(100vw-1rem))] rounded-2xl border border-primary p-0 shadow-2xl backdrop:bg-primary/50"
     >
-      <p className="w-full font-semibold text-heading">
-        {product.label} for {row.name} ({row.currency})
-        {cell.active ? (
-          <span className="font-normal"> · customers pay {cell.active} today</span>
+      <form
+        className="flex flex-wrap items-end gap-3 bg-primary-surface p-5 text-sm"
+        onSubmit={(e) => {
+          e.preventDefault();
+          onSave({
+            release: releaseNow.current,
+            countryCode: row.countryCode,
+            productCode: product.code,
+            amount: Number(amount),
+            overage: plan ? Number(overage) : null,
+            includedRequests: plan ? Number(allowance) : null,
+            reason,
+          });
+        }}
+      >
+        <p className="w-full font-semibold text-heading">
+          {product.label} for {row.name} ({row.currency})
+          {cell.active ? (
+            <span className="font-normal"> · customers pay {cell.active} today</span>
+          ) : null}
+        </p>
+        <label className="flex flex-col gap-1">
+          Price ({row.currency})
+          <input
+            required
+            autoFocus
+            inputMode="decimal"
+            value={amount}
+            onChange={(e) => setAmount(e.target.value)}
+            className="w-28 rounded-lg border border-border px-2 py-1"
+          />
+        </label>
+        {plan ? (
+          <>
+            <label className="flex flex-col gap-1">
+              Requests per month
+              <input
+                required
+                inputMode="numeric"
+                value={allowance}
+                onChange={(e) => setAllowance(e.target.value)}
+                className="w-24 rounded-lg border border-border px-2 py-1"
+              />
+            </label>
+            <label className="flex flex-col gap-1">
+              Each extra request ({row.currency})
+              <input
+                required
+                inputMode="decimal"
+                value={overage}
+                onChange={(e) => setOverage(e.target.value)}
+                className="w-28 rounded-lg border border-border px-2 py-1"
+              />
+            </label>
+          </>
         ) : null}
-      </p>
-      <label className="flex flex-col gap-1">
-        Price ({row.currency})
-        <input
-          required
-          inputMode="decimal"
-          value={amount}
-          onChange={(e) => setAmount(e.target.value)}
-          className="w-28 rounded-lg border border-border px-2 py-1"
-        />
-      </label>
-      {plan ? (
-        <>
-          <label className="flex flex-col gap-1">
-            Requests per month
-            <input
-              required
-              inputMode="numeric"
-              value={allowance}
-              onChange={(e) => setAllowance(e.target.value)}
-              className="w-24 rounded-lg border border-border px-2 py-1"
-            />
-          </label>
-          <label className="flex flex-col gap-1">
-            Each extra request ({row.currency})
-            <input
-              required
-              inputMode="decimal"
-              value={overage}
-              onChange={(e) => setOverage(e.target.value)}
-              className="w-28 rounded-lg border border-border px-2 py-1"
-            />
-          </label>
-        </>
-      ) : null}
-      <label className="flex min-w-60 flex-1 flex-col gap-1">
-        Reason for the change
-        <input
-          required
-          minLength={3}
-          value={reason}
-          onChange={(e) => setReason(e.target.value)}
-          className="rounded-lg border border-border px-2 py-1"
-        />
-      </label>
-      <Button type="submit" loading={busy}>
-        Save as draft
-      </Button>
-      <Button type="button" variant="secondary" onClick={onCancel}>
-        Cancel
-      </Button>
-    </form>
+        <label className="flex min-w-60 flex-1 flex-col gap-1">
+          Reason for the change
+          <input
+            required
+            minLength={3}
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            className="rounded-lg border border-border px-2 py-1"
+          />
+        </label>
+        {error ? (
+          <p role="alert" className="w-full text-error">
+            {error}
+          </p>
+        ) : null}
+        <div className="flex w-full flex-wrap gap-2">
+          <Button
+            type="submit"
+            loading={busy}
+            onClick={(e) => {
+              releaseNow.current = true;
+              if (!window.confirm('Release this price now? New purchases use it straight away.')) {
+                e.preventDefault();
+                releaseNow.current = false;
+              }
+            }}
+          >
+            Save and release now
+          </Button>
+          <Button
+            type="submit"
+            variant="secondary"
+            disabled={busy}
+            onClick={() => {
+              releaseNow.current = false;
+            }}
+          >
+            Save as draft
+          </Button>
+          <Button type="button" variant="ghost" onClick={onCancel}>
+            Cancel
+          </Button>
+        </div>
+      </form>
+    </dialog>
   );
 }
 
