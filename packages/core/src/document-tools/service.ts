@@ -161,15 +161,15 @@ export async function getToolSession(
   return row;
 }
 
-function sha256(b: Uint8Array) {
+export function sha256(b: Uint8Array) {
   return createHash('sha256').update(b).digest('hex');
 }
 
-function safeName(name: string) {
+export function safeName(name: string) {
   return name.replace(/[\u0000-\u001f]/g, '').slice(0, 200) || 'document.pdf';
 }
 
-const IMAGE_MAX_BYTES = 25 * 1024 * 1024;
+export const IMAGE_MAX_BYTES = 25 * 1024 * 1024;
 
 /**
  * Adds a file to a session after validating it (by its bytes, not its name) against what the
@@ -372,7 +372,8 @@ export async function saveToolDraft(
   });
 }
 
-async function readRef(storage: ObjectStorage, ref: ToolFileRef): Promise<Uint8Array> {
+/** Reads a working file and checks it against its recorded hash. */
+export async function readRef(storage: ObjectStorage, ref: ToolFileRef): Promise<Uint8Array> {
   const bytes = await storage.get(ref.key);
   if (sha256(bytes) !== ref.sha256) throw new Error('Integrity check failed for a working file');
   return bytes;
@@ -544,6 +545,10 @@ export interface RunOptions {
   env?: AppEnv;
   providerEnv?: ProviderEnv;
   fetch?: typeof fetch;
+  /** The run is a Document Workspace step: its usage record points back to the workflow. */
+  link?: { workflowId: string; stepId: string };
+  /** The most credits the person approved for this run; a higher quote is refused. */
+  maxCredits?: number;
 }
 
 function providerEnvFor(opts: RunOptions): ProviderEnv {
@@ -737,6 +742,11 @@ export async function runTool(
   } else if (creditsOn) {
     const [costs, admin] = await Promise.all([getCreditSettings(db), getToolsAdmin(db)]);
     quoted = quoteCredits(def, inputPages, costs, admin);
+    if (opts.maxCredits !== undefined && quoted > opts.maxCredits)
+      throw new AppError(
+        'conflict',
+        `The price changed to ${quoted} credits. Review the new total and approve it to continue.`,
+      );
     if (quoted > 0) {
       const hold = await reserveDocumentCredits(db, actor, session.workspaceId, {
         service: def.slug,
@@ -958,6 +968,9 @@ export async function runTool(
           createdBy: actor.userId,
           tool,
           slug: def.slug,
+          ...(opts.link
+            ? { workflowId: opts.link.workflowId, workflowStepId: opts.link.stepId }
+            : {}),
           operation,
           params: { ...safeParams, ...(runId ? { runId } : {}), ...(mock ? { mock: true } : {}) },
           status: 'succeeded',
@@ -1046,6 +1059,9 @@ export async function runTool(
         createdBy: actor.userId,
         tool,
         slug: def.slug,
+        ...(opts.link
+          ? { workflowId: opts.link.workflowId, workflowStepId: opts.link.stepId }
+          : {}),
         operation,
         params: runId ? { runId } : {},
         status: 'failed',
@@ -1222,6 +1238,8 @@ export async function listActiveToolSessions(
           isNull(schema.documentToolSessions.deletedAt),
           sql`${schema.documentToolSessions.expiresAt} > now()`,
           sql`jsonb_array_length(${schema.documentToolSessions.inputs}) > 0`,
+          // Document Workspace steps are listed with their workflow, not here.
+          sql`${schema.documentToolSessions.draft}->>'workflowId' is null`,
         ),
       )
       .orderBy(desc(schema.documentToolSessions.updatedAt))

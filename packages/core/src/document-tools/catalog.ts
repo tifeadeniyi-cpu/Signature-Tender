@@ -65,7 +65,10 @@ export interface ToolDef {
   /** Accepted inputs, for the upload control and validation. */
   accepts: ('pdf' | 'image' | 'office')[];
   multiple?: boolean;
-  /** Staging baseline credits (proposed; Founder Admin's service costs override). */
+  /**
+   * Staging baseline credits (proposed; Founder Admin's service costs override). The core tools
+   * use the founder's Part 29 schedule (2026-12-12); others keep their earlier staging rate.
+   */
   plannedCredits: number | null;
   beta?: boolean;
   featured?: boolean;
@@ -121,7 +124,7 @@ export const TOOLS: ToolDef[] = [
     iconColor: '#EA7A2C',
     accepts: ['image', 'office'],
     multiple: true,
-    plannedCredits: 10,
+    plannedCredits: 100,
     featured: true,
     keywords: ['new', 'images', 'jpg', 'png', 'combine', 'create'],
   },
@@ -137,7 +140,7 @@ export const TOOLS: ToolDef[] = [
     icon: 'FileInput',
     iconColor: '#2563EB',
     accepts: ['office', 'image'],
-    plannedCredits: 10,
+    plannedCredits: 100,
     featured: true,
     keywords: ['word', 'docx', 'excel', 'xlsx', 'powerpoint', 'pptx', 'jpg', 'png', 'office'],
   },
@@ -153,7 +156,7 @@ export const TOOLS: ToolDef[] = [
     icon: 'FileOutput',
     iconColor: '#7C3AED',
     accepts: ['pdf'],
-    plannedCredits: 15,
+    plannedCredits: 200,
     featured: true,
     keywords: ['pdf to word', 'docx', 'excel', 'images', 'jpg', 'png', 'text', 'export'],
   },
@@ -169,7 +172,7 @@ export const TOOLS: ToolDef[] = [
     icon: 'ScanText',
     iconColor: '#0891B2',
     accepts: ['pdf'],
-    plannedCredits: 30,
+    plannedCredits: 300,
     beta: true,
     keywords: ['scan', 'searchable', 'text recognition'],
   },
@@ -187,7 +190,7 @@ export const TOOLS: ToolDef[] = [
     icon: 'PenLine',
     iconColor: '#B8862F',
     accepts: ['pdf'],
-    plannedCredits: 20,
+    plannedCredits: 100,
     featured: true,
     keywords: ['text', 'annotate', 'draw', 'highlight', 'image', 'shape'],
   },
@@ -204,7 +207,7 @@ export const TOOLS: ToolDef[] = [
     iconColor: '#2563EB',
     accepts: ['pdf'],
     multiple: true,
-    plannedCredits: 10,
+    plannedCredits: 50,
     featured: true,
     keywords: ['combine', 'join', 'append'],
   },
@@ -220,7 +223,7 @@ export const TOOLS: ToolDef[] = [
     icon: 'Scissors',
     iconColor: '#8B5CF6',
     accepts: ['pdf'],
-    plannedCredits: 10,
+    plannedCredits: 50,
     featured: true,
     keywords: ['separate', 'ranges', 'divide', 'extract'],
   },
@@ -331,7 +334,7 @@ export const TOOLS: ToolDef[] = [
     icon: 'Minimize2',
     iconColor: '#2563EB',
     accepts: ['pdf'],
-    plannedCredits: 10,
+    plannedCredits: 100,
     featured: true,
     keywords: ['reduce', 'shrink', 'smaller', 'size'],
   },
@@ -348,7 +351,7 @@ export const TOOLS: ToolDef[] = [
     icon: 'LockKeyhole',
     iconColor: '#EA7A2C',
     accepts: ['pdf'],
-    plannedCredits: 15,
+    plannedCredits: 200,
     featured: true,
     keywords: ['password', 'encrypt', 'lock', 'unlock', 'permissions'],
   },
@@ -364,7 +367,7 @@ export const TOOLS: ToolDef[] = [
     icon: 'Stamp',
     iconColor: '#0D9488',
     accepts: ['pdf'],
-    plannedCredits: 10,
+    plannedCredits: 50,
     featured: true,
     keywords: ['stamp', 'draft', 'confidential', 'logo'],
   },
@@ -396,7 +399,7 @@ export const TOOLS: ToolDef[] = [
     icon: 'EyeOff',
     iconColor: '#F25C54',
     accepts: ['pdf'],
-    plannedCredits: 20,
+    plannedCredits: 100,
     featured: true,
     keywords: ['black out', 'remove', 'privacy', 'confidential'],
   },
@@ -481,6 +484,7 @@ export const DOCUMENT_TOOL_FLAGS = [
   'ai_document_tools_enabled',
   'universal_document_credits_enabled',
   'document_tools_checkout_enabled',
+  'document_workspace_enabled',
 ] as const;
 export type DocumentToolFlag = (typeof DOCUMENT_TOOL_FLAGS)[number];
 export type ToolFlags = Record<string, boolean>;
