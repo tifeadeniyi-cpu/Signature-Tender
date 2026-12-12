@@ -69,4 +69,27 @@ test('document workspace: upload once, chain tools, run, send for signature', as
   await expect(page).toHaveURL(/\/app\/documents\/[0-9a-f-]+\/prepare\/signers/, {
     timeout: 30_000,
   });
+  const documentId = page.url().match(/documents\/([0-9a-f-]{36})/)![1]!;
+
+  // Start again from that document: Split into pages, then download every part as a ZIP.
+  await page.goto(`/app/tools/workspace?document=${documentId}`);
+  await expect(page).toHaveURL(/\?w=/, { timeout: 15_000 });
+  await tool(page, /^Split PDF/).click();
+  await expect(page.getByText('All changes saved')).toBeVisible({ timeout: 15_000 });
+  await page.getByRole('button', { name: 'Run Entire Workflow' }).click();
+  await page
+    .getByRole('dialog', { name: 'Review and authorize' })
+    .getByRole('button', { name: /Authorize and run/ })
+    .click();
+  const zipLink = page.getByRole('link', { name: 'Download all (ZIP)' });
+  await expect(zipLink).toBeVisible({ timeout: 60_000 });
+  const zip = await page.request.get((await zipLink.getAttribute('href'))!);
+  expect(zip.ok()).toBe(true);
+  expect((await zip.body()).subarray(0, 2).toString()).toBe('PK');
+
+  // Both workflows are in the history.
+  await page.getByRole('link', { name: 'Workflow History' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Workflow History' })).toBeVisible();
+  await expect(page.locator('tbody tr')).toHaveCount(2);
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/05-history.png`, fullPage: true });
 });

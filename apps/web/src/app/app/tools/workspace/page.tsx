@@ -47,6 +47,9 @@ export default async function DocumentWorkspacePage({
       key={initial?.id ?? 'new'}
       initial={initial}
       initialTool={tool}
+      startDocumentId={
+        !initial && sp.document && /^[0-9a-f-]{36}$/i.test(sp.document) ? sp.document : null
+      }
       documents={docs.slice(0, 200).map((d) => ({ id: d.id, title: d.title }))}
       maxMb={limits.maxMb}
     />

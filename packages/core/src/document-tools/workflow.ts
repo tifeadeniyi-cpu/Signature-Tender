@@ -16,6 +16,7 @@
  */
 import { and, asc, desc, eq, inArray, isNull, lt } from 'drizzle-orm';
 import { createHash, randomUUID } from 'node:crypto';
+import JSZip from 'jszip';
 import { z } from 'zod';
 import { schema, withActor, withBillingSystem, type ActorContext, type Database } from '@st/db';
 import type { ToolFileRef, WorkflowStepInput } from '@st/db/schema';
@@ -1573,6 +1574,31 @@ export async function readWorkflowFile(
     name: ref.name,
     contentType: ref.contentType ?? 'application/pdf',
   };
+}
+
+/** All files of the latest result (e.g. every Split part) in one ZIP, for "Download all". */
+export async function zipWorkflowResults(
+  db: Database,
+  storage: ObjectStorage,
+  actor: ActorContext,
+  workflowId: string,
+  opts: { env?: AppEnv; providerEnv?: ProviderEnv } = {},
+): Promise<{ bytes: Uint8Array; name: string }> {
+  const v = await getWorkflowView(db, actor, workflowId, opts);
+  if (!v.current.stepId || !v.current.files.length)
+    throw new AppError('not_found', 'Nothing has been processed yet.');
+  const zip = new JSZip();
+  const used = new Set<string>();
+  for (const f of v.current.files) {
+    const file = await readWorkflowFile(db, storage, actor, workflowId, f.id);
+    let name = file.name.replace(/[\\/]/g, '_');
+    for (let i = 2; used.has(name.toLowerCase()); i++)
+      name = file.name.replace(/(\.[^.]*)?$/, (ext) => ` (${i})${ext}`);
+    used.add(name.toLowerCase());
+    zip.file(name, file.bytes);
+  }
+  const bytes = await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
+  return { bytes, name: `${(v.title || 'results').slice(0, 100)}.zip` };
 }
 
 // ---------- Save to Documents / Send for Signature ----------

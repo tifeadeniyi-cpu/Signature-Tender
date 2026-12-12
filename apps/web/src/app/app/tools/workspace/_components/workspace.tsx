@@ -125,11 +125,14 @@ function rechain(steps: DraftStep[]): DraftStep[] {
 export function DocumentWorkspace({
   initial,
   initialTool,
+  startDocumentId,
   documents,
   maxMb,
 }: {
   initial: WorkflowView | null;
   initialTool: string | null;
+  /** Opened from a document's page: start a workflow with a copy of that document. */
+  startDocumentId?: string | null;
   documents: DocOption[];
   maxMb: number;
 }) {
@@ -518,6 +521,34 @@ export function DocumentWorkspace({
       setBusy(null);
     }
   };
+
+  const started = useRef(false);
+  useEffect(() => {
+    if (view || !startDocumentId || started.current) return;
+    started.current = true;
+    void (async () => {
+      setBusy('upload');
+      try {
+        const v = await createWorkflow({
+          documentId: startDocumentId,
+          ...(initialTool ? { tools: [initialTool] } : {}),
+        });
+        adopt(v, { focus: true });
+        setNotice({
+          tone: 'success',
+          text: 'A copy of the document was added. The original, and any signed copy, stays unchanged.',
+        });
+      } catch (e) {
+        setNotice({
+          tone: 'error',
+          text: e instanceof Error ? e.message : 'Could not open the document.',
+        });
+      } finally {
+        setBusy(null);
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // ----- Running (the only place credits are spent) -----
   const flush = async () => {
@@ -1505,6 +1536,12 @@ function Header({ subtitle }: { subtitle: string }) {
     <div>
       <h1 className="font-serif text-4xl text-heading">Document Workspace</h1>
       <p className="mt-1 text-sm text-slate-600">{subtitle}</p>
+      <Link
+        href="/app/tools/workspace/history"
+        className="mt-1 inline-block text-sm font-semibold text-primary hover:underline"
+      >
+        Workflow History
+      </Link>
     </div>
   );
 }
@@ -2033,6 +2070,14 @@ function Completion({
         ))}
       </ul>
       <div className="flex flex-wrap gap-2">
+        {files.length > 1 ? (
+          <a
+            className="inline-flex h-8 items-center gap-2 rounded-lg border border-border bg-white px-3 text-sm font-semibold text-heading hover:bg-blush"
+            href={`/api/tools/workflows/${view.id}/zip`}
+          >
+            <Download className="size-4" aria-hidden /> Download all (ZIP)
+          </a>
+        ) : null}
         {files.length === 1 && files[0]!.group === 'pdf' ? (
           <Button size="sm" variant="secondary" loading={busy === 'save'} onClick={() => onSave()}>
             <Save className="size-4" aria-hidden /> Save to Documents
