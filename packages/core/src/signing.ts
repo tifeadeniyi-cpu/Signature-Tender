@@ -59,6 +59,7 @@ import {
   restoreOnCancel,
 } from './billing';
 import { enqueueCompletionNotifications } from './notifications';
+import { fulfillSigningRewards } from './signing-rewards';
 
 type Meta = {
   ipAddress?: string | null;
@@ -959,6 +960,8 @@ export interface SignerView {
   emailMessage: string | null;
   allowDownload: boolean;
   allowPrint: boolean;
+  /** The sender requires a signed-in Signature Tender account whose verified email matches. */
+  requireAccountSignIn: boolean;
   disclosure: { version: string; text: string };
   canDownloadSigned: boolean;
   /** When this recipient completed their part, if they have. */
@@ -1008,6 +1011,7 @@ function toView(
     emailMessage: request.emailMessage,
     allowDownload: settings.allowDownload,
     allowPrint: settings.allowPrint,
+    requireAccountSignIn: settings.requireAccountSignIn,
     disclosure: { version: request.disclosureVersion, text: request.disclosureText },
     canDownloadSigned:
       request.status === 'completed' && settings.allowDownload && Boolean(request.signedFileId),
@@ -2117,7 +2121,7 @@ export async function finalizeRequest(
     await storage.put(certKey, cert, 'application/pdf');
 
     const safeTitle = req.title.replace(/[^\w.\- ]+/g, '_').slice(0, 120) || 'document';
-    return await run(async (tx) => {
+    const done = await run(async (tx) => {
       const [locked] = await tx
         .select()
         .from(schema.signingRequests)
@@ -2230,6 +2234,12 @@ export async function finalizeRequest(
         documentId: req.documentId,
       };
     });
+    // Sign-in rewards are paid only now that the request is completed. A failure here never
+    // undoes completion; the reward can be paid by a later retry (it is idempotent).
+    await fulfillSigningRewards(db, requestId).catch((e: unknown) =>
+      console.error('Signing reward fulfilment failed', requestId, e),
+    );
+    return done;
   } catch (err) {
     if (err instanceof AppError && err.message === 'already_completed')
       return {

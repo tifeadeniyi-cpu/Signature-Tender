@@ -127,6 +127,8 @@ export const requestRecipients = pgTable(
     authMethod: recipientAuth('auth_method').notNull(),
     colorIndex: integer('color_index').notNull().default(0),
     status: recipientStatus('status').notNull().default('waiting'),
+    /** The verified account that signed, when the request required signing in (migration 0044). */
+    signedInUserId: text('signed_in_user_id'),
     /** SHA-256 of the access token in the recipient's link. The token itself is never stored. */
     tokenHash: text('token_hash'),
     tokenExpiresAt: timestamp('token_expires_at', { withTimezone: true }),

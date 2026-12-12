@@ -83,6 +83,21 @@ export const documentSettingsSchema = z.object({
   allowDownload: z.boolean().default(true),
   allowPrint: z.boolean().default(true),
   requireSignerAuth: z.boolean().default(false),
+  /**
+   * Recipients must sign in to (or create) a Signature Tender account with a verified email that
+   * matches their address before signing. Turns on the sign-in reward for this request only.
+   */
+  requireAccountSignIn: z.boolean().default(false),
+  /** Invitation email subject; empty uses the standard subject. */
+  emailSubject: z
+    .string()
+    .trim()
+    .max(200)
+    .nullable()
+    .default(null)
+    .transform((v) => v || null),
+  /** Who receives the completed document by email. */
+  completionDelivery: z.enum(['all_parties', 'sender_only']).default('all_parties'),
   sendImmediately: z.boolean().default(true),
   reminderEnabled: z.boolean().default(true),
   reminderEveryDays: z.number().int().min(1).max(30).default(3),

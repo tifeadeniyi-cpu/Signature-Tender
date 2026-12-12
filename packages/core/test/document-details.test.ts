@@ -110,7 +110,7 @@ describe('document details', () => {
     const d0 = await getDocument(db, actor, id);
     await saveFields(db, actor, id, [
       {
-        recipientId: d0.recipients[0]!.id,
+        recipientId: d0.recipients.find((r) => r.role === 'signer')!.id,
         type: 'signature',
         page: 1,
         x: 0.1,

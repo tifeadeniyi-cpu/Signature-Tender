@@ -125,7 +125,8 @@ export async function enqueueCompletionNotifications(tx: Tx, f: CompletionFacts)
     },
     req.senderName,
   );
-  for (const r of f.recipients) {
+  // "Email completed document to the sender only": recipients can still open their link.
+  for (const r of settings.completionDelivery === 'sender_only' ? [] : f.recipients) {
     if (r.status === 'declined') continue;
     add(
       { ...common, audience: 'recipient', recipientId: r.id, toEmail: r.email, toName: r.name },
