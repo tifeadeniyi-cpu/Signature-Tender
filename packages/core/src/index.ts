@@ -13,6 +13,7 @@ export * from './certificate-pdf';
 export * from './certificate';
 export * from './certificate-reissue';
 export * from './billing';
+export * from './credit-offers';
 export * from './library';
 export * from './board';
 export * from './retrieval';

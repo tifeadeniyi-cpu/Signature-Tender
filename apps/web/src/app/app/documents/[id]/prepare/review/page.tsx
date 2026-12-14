@@ -20,6 +20,7 @@ import { Card } from '@/components/ui/card';
 import { colorFor } from '@/components/documents/colors';
 import { ReviewActions } from './review-actions';
 import { selfSignPriceLabel } from '@/lib/self-sign';
+import { CreditBalanceWidget } from '@/components/billing/credits';
 
 export const metadata = { title: 'Review' };
 
@@ -58,7 +59,7 @@ export default async function ReviewStep({ params }: { params: Promise<{ id: str
           ? 'Free to send. This workspace has unlimited signing.'
           : quote.balances.available > 0
             ? `Uses 1 credit. Your workspace has ${quote.balances.available} available.`
-            : `You have no credits. After you press send you can pay ${formatMoney(quote.price.amountCents, quote.price.currency)} for this request${quote.canBuy ? '' : ' (a workspace owner or admin must pay)'}. Nothing is emailed until payment is confirmed.`
+            : `You have no credits. After you press send you can pay ${formatMoney(quote.price.amountCents, quote.price.currency)} for this request${quote.canBuy ? ', or buy credits in the same checkout and save on future requests' : ' (a workspace owner or admin must pay)'}. Nothing is emailed until payment is confirmed.`
         : null;
 
   const edit = (step: string) => (
@@ -181,6 +182,7 @@ export default async function ReviewStep({ params }: { params: Promise<{ id: str
                 ))}
               </ul>
             )}
+            {quote && !selfSign ? <CreditBalanceWidget className="mt-4" /> : null}
             <p className="mt-4 border-t border-border pt-4 text-sm">
               Cost to send: <strong className="text-heading">1 signing request credit</strong>
               {testSending ? (
