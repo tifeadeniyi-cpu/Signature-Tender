@@ -7,7 +7,7 @@ import { formatMinor, minorUnitDigits } from './currency';
 
 /**
  * Founder Admin, Sales & Usage Ledger. A read model over the records Signature Tender already
- * keeps (migration 0044): sales, refunds, disputes, credit ledger entries and service usage in
+ * keeps (migration 0045): sales, refunds, disputes, credit ledger entries and service usage in
  * one chronological ledger. Nothing here writes financial history; corrections go through the
  * Transactions & Revenue money actions (refunds, credit adjustments), which are audited.
  *
