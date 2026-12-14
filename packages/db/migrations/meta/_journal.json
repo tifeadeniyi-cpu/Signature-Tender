@@ -267,6 +267,13 @@
       "when": 1797013115397,
       "tag": "0038_global_pricing_rls",
       "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1797013116397,
+      "tag": "0039_pricing_sync_payg",
+      "breakpoints": true
     }
   ]
 }

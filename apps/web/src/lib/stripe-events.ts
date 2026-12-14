@@ -35,6 +35,8 @@ export function subscriptionFacts(sub: Stripe.Subscription, deleted: boolean): S
     currentPeriodEnd: ends.length ? date(Math.max(...ends)) : null,
     cancelAtPeriodEnd: Boolean(sub.cancel_at_period_end || sub.cancel_at),
     deleted,
+    currency: sub.currency ? sub.currency.toUpperCase() : null,
+    unitAmount: items[0]?.price?.unit_amount ?? null,
   };
 }
 

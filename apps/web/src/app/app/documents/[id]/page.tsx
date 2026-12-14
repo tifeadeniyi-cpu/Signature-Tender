@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { getVisitorCountry } from '@/lib/market';
 import { notFound, redirect } from 'next/navigation';
 import { Download, FileCheck2, Pencil, Archive as ArchiveIcon } from 'lucide-react';
 import {
@@ -125,7 +126,12 @@ export default async function DocumentPage({
   // Prices for the pay-per-request choice, from the same price list as checkout.
   const offers =
     billing && !billing.selfSign && billing.canManage
-      ? await getCreditOffers(db(), actor, r.workspaceId).catch(() => null)
+      ? await getCreditOffers(
+          db(),
+          actor,
+          r.workspaceId,
+          (await getVisitorCountry()).country,
+        ).catch(() => null)
       : null;
   // Sign it yourself: your own document waiting for your signature.
   const selfSign = r.sentBy === user.id && isSelfSignRecipients(recipients, user.email);

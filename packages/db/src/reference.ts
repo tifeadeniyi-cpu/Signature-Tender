@@ -419,6 +419,12 @@ export const PRICING_CONFIG = [
       'Set to true only after staff confirm Stripe Adaptive Pricing is switched on for the account. Markets also need adaptive_pricing = yes.',
   },
   {
+    key: 'pricing.local_checkout',
+    value: { enabled: false },
+    description:
+      'Set to true once checkout charges approved local-currency prices. Until then, non-dollar markets cannot be opened for checkout.',
+  },
+  {
     key: 'pricing.approval',
     value: { twoPerson: false },
     description:

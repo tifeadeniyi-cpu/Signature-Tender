@@ -13,6 +13,7 @@ import {
   type CheckoutInput,
 } from '@st/core';
 import { db } from '@/lib/db';
+import { getVisitorCountry } from '@/lib/market';
 import { stripe } from '@/lib/stripe';
 import { paymentsAvailable, returnUrl } from '@/lib/billing';
 import { requireWorkspace, requestMeta } from '@/lib/session';
@@ -34,7 +35,8 @@ async function checkout(input: CheckoutInput, returnPath: string): Promise<Billi
   const workspaceId = membership.workspace.id;
   let url: string;
   try {
-    const plan = await beginCheckout(db(), actor, workspaceId, input);
+    const { country } = await getVisitorCountry();
+    const plan = await beginCheckout(db(), actor, workspaceId, { ...input, countryCode: country });
     try {
       let customer = plan.customerId;
       // Someone paying for their own self-signing without billing access: no workspace customer

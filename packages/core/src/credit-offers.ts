@@ -1,7 +1,7 @@
 import { and, asc, eq, gt, sql } from 'drizzle-orm';
 import { schema, withActor, type ActorContext, type Database, type Tx } from '@st/db';
 import { bundleSavingsPercent } from './config';
-import { getBalances, priceForOneRequest, type RequestPrice } from './billing';
+import { getBalances, localPrice, priceForOneRequest, type RequestPrice } from './billing';
 import { recordAudit } from './audit';
 import { callAdminReport } from './admin-analytics';
 import type { Period } from './period';
@@ -31,6 +31,8 @@ export interface CreditPack {
   savingsPercent: number;
   /** True only for the one pack with the strictly lowest price per request. */
   bestValue: boolean;
+  /** The approved local price version, when the pack is priced in a local currency. */
+  priceVersionId: string | null;
 }
 
 export interface CreditOffers {
@@ -40,15 +42,42 @@ export interface CreditOffers {
   packs: CreditPack[];
 }
 
-export async function loadCreditOffers(tx: Tx, workspaceId: string): Promise<CreditOffers> {
-  const request = await priceForOneRequest(tx, workspaceId);
+export async function loadCreditOffers(
+  tx: Tx,
+  workspaceId: string,
+  /** The billing or shopping country; approved local prices apply as they do at checkout. */
+  country: string | null = null,
+): Promise<CreditOffers> {
+  const base = await priceForOneRequest(tx, workspaceId);
+  const [acct] = await tx
+    .select()
+    .from(schema.billingAccounts)
+    .where(eq(schema.billingAccounts.workspaceId, workspaceId));
+  const local = (code: string) => localPrice(tx, acct ?? null, code, country).catch(() => null);
+  const reqLocal = base.source === 'single' ? await local('single_request') : null;
+  const request: RequestPrice = reqLocal
+    ? { ...base, amountCents: reqLocal.amountCents, currency: reqLocal.currency }
+    : base;
   const rows = await tx
     .select()
     .from(schema.prices)
     .where(and(eq(schema.prices.active, true), gt(schema.prices.credits, 1)))
     .orderBy(asc(schema.prices.sortOrder), asc(schema.prices.credits));
+  const priced = await Promise.all(
+    rows.map(async (r) => {
+      const l = await local(r.code);
+      return l
+        ? {
+            ...r,
+            amountCents: l.amountCents,
+            currency: l.currency,
+            priceVersionId: l.priceVersionId,
+          }
+        : { ...r, priceVersionId: null as string | null };
+    }),
+  );
   // A pack in another currency could not share one checkout with the request, so it is left out.
-  const same = rows.filter((r) => r.currency.toUpperCase() === request.currency.toUpperCase());
+  const same = priced.filter((r) => r.currency.toUpperCase() === request.currency.toUpperCase());
   const unit = (r: { amountCents: number; credits: number }) => r.amountCents / r.credits;
   const lowest = same.length ? Math.min(...same.map(unit)) : Infinity;
   const atLowest = same.filter((r) => unit(r) === lowest);
@@ -63,6 +92,7 @@ export async function loadCreditOffers(tx: Tx, workspaceId: string): Promise<Cre
     // "Best value" is a factual claim: one pack, cheaper per request than every other option.
     bestValue:
       atLowest.length === 1 && atLowest[0]!.code === r.code && unit(r) < request.amountCents,
+    priceVersionId: r.priceVersionId,
   }));
   return {
     currency: request.currency,
@@ -165,8 +195,17 @@ export async function getCreditOffers(
   db: Database,
   actor: ActorContext,
   workspaceId: string,
+  /** The country the visitor is shopping from; the workspace's billing country wins. */
+  shopCountry: string | null = null,
 ): Promise<CreditOffers> {
-  return withActor(db, actor, (tx) => loadCreditOffers(tx, workspaceId));
+  return withActor(db, actor, async (tx) => {
+    const [acct] = await tx
+      .select({ c: schema.billingAccounts.billingCountry })
+      .from(schema.billingAccounts)
+      .where(eq(schema.billingAccounts.workspaceId, workspaceId));
+    const shop = shopCountry && /^[A-Z]{2}$/.test(shopCountry) ? shopCountry : null;
+    return loadCreditOffers(tx, workspaceId, acct?.c ?? shop);
+  });
 }
 
 // ---------------------------------------------------------------------------------------------

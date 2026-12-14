@@ -495,3 +495,76 @@ describe('one balance everywhere', () => {
     expect(requestOptionOf({ kind: 'credits', priceCode: 'bundle_10', credits: 10 })).toBeNull();
   });
 });
+
+describe('local-currency checkout', () => {
+  it('prices the pack in the same local currency as the request, from approved prices', async () => {
+    const CC = 'NR';
+    await owner_.db.execute(sql`insert into pricing_markets (country_code, name, currency, status)
+      values (${CC}, 'Nauru', 'AUD', 'checkout_enabled')
+      on conflict (country_code) do update set currency = 'AUD', status = 'checkout_enabled'`);
+    await owner_.db.execute(sql`update price_versions set status = 'archived'
+      where country_code = ${CC} and status = 'active'`);
+    const ids: string[] = [];
+    for (const [code, amount, credits] of [
+      ['single_request', 300, 1],
+      ['bundle_10', 2000, 10],
+    ] as const) {
+      const [r] = await owner_.db.execute(sql`insert into price_versions
+        (product_code, scope, country_code, currency, unit_amount, credits, status, effective_start, reason)
+        values (${code}, 'country', ${CC}, 'AUD', ${amount}, ${credits}, 'active', now(), 'upsell test')
+        returning id`);
+      ids.push(r!.id as string);
+    }
+    await owner_.db.execute(sql`insert into app_config (key, value) values
+      ('pricing.local_checkout', '{"enabled": true}'::jsonb)
+      on conflict (key) do update set value = excluded.value`);
+    try {
+      const ws = await newWs('Nauru');
+      const offers = await getCreditOffers(db, { userId: owner }, ws, CC);
+      expect(offers.request).toMatchObject({ amountCents: 300, currency: 'AUD' });
+      // Only packs with a local price share the checkout; the rest are left out, never mixed.
+      expect(offers.packs.map((p) => [p.code, p.amountCents, p.currency])).toEqual([
+        ['bundle_10', 2000, 'AUD'],
+      ]);
+
+      const req = await awaitingRequest(ws);
+      const plan = await beginCheckout(db, { userId: owner }, ws, {
+        kind: 'request',
+        requestId: req,
+        option: 'single_plus_pack',
+        packCode: 'bundle_10',
+        countryCode: CC,
+      });
+      expect(plan.lineItems.map((l) => [l.amountCents, l.currency.toUpperCase()])).toEqual([
+        [300, 'AUD'],
+        [2000, 'AUD'],
+      ]);
+      const [pay] = await owner_.db.execute(
+        sql`select amount_cents, currency, credits from payments where id = ${plan.paymentId}`,
+      );
+      expect(pay).toMatchObject({ amount_cents: 2300, credits: 11 });
+      expect(String(pay!.currency).toUpperCase()).toBe('AUD');
+
+      // A pack with no local price is refused rather than charged in another currency.
+      const req2 = await awaitingRequest(ws);
+      await expect(
+        beginCheckout(db, { userId: owner }, ws, {
+          kind: 'request',
+          requestId: req2,
+          option: 'pack',
+          packCode: 'bundle_5',
+          countryCode: CC,
+        }),
+      ).rejects.toThrow(/not available/);
+    } finally {
+      await owner_.db.execute(sql`update app_config set value = '{"enabled": false}'::jsonb
+        where key = 'pricing.local_checkout'`);
+      await owner_.db.execute(
+        sql`update price_versions set status = 'archived' where id in (${ids[0]!}, ${ids[1]!})`,
+      );
+      await owner_.db.execute(
+        sql`update pricing_markets set status = 'disabled' where country_code = ${CC}`,
+      );
+    }
+  });
+});

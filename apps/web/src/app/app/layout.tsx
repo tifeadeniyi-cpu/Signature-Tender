@@ -1,4 +1,5 @@
 import { cookies, headers } from 'next/headers';
+import { getVisitorCountry } from '@/lib/market';
 import {
   formatMoney,
   getConfigValue,
@@ -77,7 +78,12 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const [offers, paymentsOn] =
     credit?.canBuy && !credit.unlimited
       ? await Promise.all([
-          getCreditOffers(db(), { userId: ctx.user.id }, workspaceId).catch(() => null),
+          getCreditOffers(
+            db(),
+            { userId: ctx.user.id },
+            workspaceId,
+            (await getVisitorCountry()).country,
+          ).catch(() => null),
           paymentsAvailable().catch(() => false),
         ])
       : [null, false];

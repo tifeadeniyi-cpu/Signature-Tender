@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server';
+import { googleTagAllowed } from '@/lib/google-tag';
 
 /**
  * Per-request Content Security Policy with a script nonce. Next.js reads the nonce from the
@@ -16,17 +17,23 @@ export function proxy(request: NextRequest) {
   // while moving around the site, so every page that can link to the Studio needs these sources.
   // Recipient signing pages (/sign/...) never take payments and stay without them.
   const stripe = !request.nextUrl.pathname.startsWith('/sign/');
+  // Google Ads tag: public marketing pages and the payment confirmation page only.
+  const gtag = googleTagAllowed(request.nextUrl.pathname);
   const frames = [
     ...(google
       ? ['https://docs.google.com', 'https://drive.google.com', 'https://accounts.google.com', 'https://content.googleapis.com']
       : []),
     ...(stripe ? ['https://js.stripe.com', 'https://*.js.stripe.com', 'https://checkout.stripe.com', 'https://hooks.stripe.com'] : []),
+    ...(gtag ? ['https://td.doubleclick.net', 'https://www.googletagmanager.com'] : []),
   ];
+  const G_SCRIPT = gtag ? ' https://www.googletagmanager.com' : '';
+  const G_IMG = gtag ? ' https://www.googletagmanager.com https://www.google.com https://*.google.com https://googleads.g.doubleclick.net https://*.doubleclick.net https://www.googleadservices.com' : '';
+  const G_CONNECT = gtag ? ' https://www.google.com https://*.google.com https://*.google-analytics.com https://*.analytics.google.com https://googleads.g.doubleclick.net https://*.doubleclick.net https://www.googleadservices.com https://www.googletagmanager.com' : '';
   const csp = [
     "default-src 'self'",
-    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${stripe ? ' https://js.stripe.com' : ''}${isDev ? " 'unsafe-eval'" : ''}`,
+    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${stripe ? ' https://js.stripe.com' : ''}${G_SCRIPT}${isDev ? " 'unsafe-eval'" : ''}`,
     "style-src 'self' 'unsafe-inline'",
-    `img-src 'self' data: blob:${google ? ' https://*.googleusercontent.com https://ssl.gstatic.com https://www.gstatic.com' : ''}${stripe ? ' https://*.stripe.com' : ''}`,
+    `img-src 'self' data: blob:${google ? ' https://*.googleusercontent.com https://ssl.gstatic.com https://www.gstatic.com' : ''}${stripe ? ' https://*.stripe.com' : ''}${G_IMG}`,
     "font-src 'self'",
     `connect-src 'self'${google ? ' https://apis.google.com https://content.googleapis.com https://www.googleapis.com' : ''}${stripe ? ' https://api.stripe.com https://checkout.stripe.com https://merchant-ui-api.stripe.com https://m.stripe.network https://q.stripe.com https://errors.stripe.com' : ''}`,
     ...(frames.length ? [`frame-src ${frames.join(' ')}`] : []),

@@ -18,6 +18,8 @@ const schema = z.object({
   SOCIAL_LINKEDIN_URL: z.string().optional(),
   /** IANA time zone for dates in emails until recipients can set their own. */
   EMAIL_TIMEZONE: z.string().default('America/Chicago'),
+  /** Comma-separated addresses told about every completed Stripe checkout. Unset: no alert. */
+  CHECKOUT_ALERT_EMAILS: z.string().optional().default(''),
   /** Secret for emailed access links. Falls back to BETTER_AUTH_SECRET. */
   EMAIL_LINK_SECRET: z.string().min(32).optional(),
   /** Signing secret of the Resend webhook (delivery and bounce events). */

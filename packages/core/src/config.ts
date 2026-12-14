@@ -1,3 +1,4 @@
+import { fromMinorUnits } from './currency';
 import { asc, eq } from 'drizzle-orm';
 import { schema, type Database } from '@st/db';
 
@@ -28,9 +29,15 @@ export async function isFeatureEnabled(db: Database, key: string, env: AppEnv): 
   return flag.environments.length === 0 || flag.environments.includes(env);
 }
 
-/** Formats integer cents as a currency string, e.g. 299 -> "$2.99". */
+/**
+ * Formats an amount in the currency's smallest unit, e.g. 299 USD -> "$2.99", 325 JPY -> "¥325".
+ * (Stripe minor units: zero-decimal currencies have no cents.)
+ */
 export function formatMoney(cents: number, currency = 'USD'): string {
-  return new Intl.NumberFormat('en-US', { style: 'currency', currency }).format(cents / 100);
+  const code = currency.toUpperCase();
+  return new Intl.NumberFormat('en-US', { style: 'currency', currency: code }).format(
+    fromMinorUnits(cents, code),
+  );
 }
 
 /** Percentage saved per credit compared with the single-request price, rounded down. */

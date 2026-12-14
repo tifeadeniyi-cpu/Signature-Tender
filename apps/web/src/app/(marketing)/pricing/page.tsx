@@ -1,7 +1,8 @@
 import Link from 'next/link';
+import { fromMinorUnits } from '@st/core';
 import { Check } from 'lucide-react';
-import { getPricing, formatMoney } from '@st/core';
-import { db } from '@/lib/db';
+import { getLocalizedPricing, getSelectableMarkets } from '@/lib/localized-pricing';
+import { CountrySelector } from '@/components/pricing/country-selector';
 import { PricingStrip } from '@/components/pricing-strip';
 import { JsonLd } from '@/components/json-ld';
 import { absoluteUrl, faqJsonLd, pageMetadata } from '@/lib/seo';
@@ -15,9 +16,12 @@ const DESCRIPTION =
 export const metadata = pageMetadata({ title: TITLE, description: DESCRIPTION, path: '/pricing' });
 
 export default async function PricingPage() {
-  const { plans, prices } = await getPricing(db());
+  const [{ plans, prices, country, explicit, note }, markets] = await Promise.all([
+    getLocalizedPricing(),
+    getSelectableMarkets(),
+  ]);
   const single = prices.find((p) => p.code === 'single_request');
-  const singleLabel = single ? formatMoney(single.amountCents, single.currency) : null;
+  const singleLabel = single ? single.display : null;
   const faq = [
     {
       q: 'Do I need a subscription to send documents for signature?',
@@ -40,7 +44,7 @@ export default async function PricingPage() {
     ...prices.map((p) => ({
       '@type': 'Offer',
       name: p.name,
-      price: (p.amountCents / 100).toFixed(2),
+      price: String(fromMinorUnits(p.amountCents, p.currency)),
       priceCurrency: p.currency.toUpperCase(),
       description: p.credits === 1 ? 'One signing request' : `${p.credits} signing requests`,
     })),
@@ -83,6 +87,10 @@ export default async function PricingPage() {
         reminders, and the completed document with its audit certificate. Recipients never pay to
         sign.
       </p>
+      <div className="mt-6">
+        <CountrySelector markets={markets} country={country} explicit={explicit} />
+        {note ? <p className="mt-2 text-center text-sm">{note}</p> : null}
+      </div>
 
       <section className="mt-12" aria-labelledby="payg">
         <h2 id="payg" className="mb-4 font-display text-2xl">
@@ -106,10 +114,8 @@ export default async function PricingPage() {
             >
               <h3 className="font-display text-xl">{p.name}</h3>
               <p className="mt-2 text-2xl font-semibold text-heading">
-                {p.isCustom || p.monthlyPriceCents === null
-                  ? 'Custom'
-                  : `${formatMoney(p.monthlyPriceCents, p.currency)}`}
-                {!p.isCustom && p.monthlyPriceCents !== null ? (
+                {p.isCustom || p.displayMonthly === null ? 'Custom' : p.displayMonthly}
+                {!p.isCustom && p.displayMonthly !== null ? (
                   <span className="text-sm font-normal"> / month</span>
                 ) : null}
               </p>
@@ -125,18 +131,14 @@ export default async function PricingPage() {
                 </li>
                 <li className="flex gap-2">
                   <Check className="size-4 shrink-0 text-success" aria-hidden />
-                  {p.overagePriceCents !== null
-                    ? `${formatMoney(p.overagePriceCents, p.currency)} per additional request`
+                  {p.displayOverage !== null
+                    ? `${p.displayOverage} per additional request`
                     : 'Negotiated rates'}
                 </li>
               </ul>
             </li>
           ))}
         </ul>
-        <p className="mt-4 text-sm">
-          Checkout is not open yet. Prices are shown in USD and may change before launch. Applicable
-          taxes are calculated at checkout.
-        </p>
       </section>
 
       <section className="mt-14" aria-labelledby="pricing-faq">

@@ -91,6 +91,8 @@ test('staff pages have no WCAG 2.2 AA violations found by axe', async ({ page })
       '/admin/performance?tab=features',
       '/admin/performance?tab=conversion',
       '/admin/performance?tab=delivery',
+      '/admin/pricing',
+      '/admin/pricing?tab=history',
     ])
       found.push(...(await scan(page, p)));
     if (found.length) console.log(JSON.stringify(found, null, 2));
