@@ -1,6 +1,6 @@
 import 'server-only';
 import type Stripe from 'stripe';
-import { recordCharge, recordDispute, recordRefund } from '@st/core';
+import { recordCharge, recordDispute, recordRefund, type PayoutFacts } from '@st/core';
 import { db } from '@/lib/db';
 import { stripe } from '@/lib/stripe';
 import { chargeFacts, disputeFacts, refundFacts } from '@/lib/stripe-events';
@@ -75,4 +75,21 @@ export async function bestEffort(label: string, fn: () => Promise<unknown>) {
   } catch (err) {
     console.error(`Revenue record (${label}) failed; reconciliation will retry`, err);
   }
+}
+
+/** A Stripe payout as the ledger stores it (no bank details: method and arrival only). */
+export function payoutFacts(p: Stripe.Payout): PayoutFacts {
+  return {
+    id: p.id,
+    amount: p.amount,
+    currency: p.currency,
+    status: p.status,
+    method: p.method ?? null,
+    automatic: p.automatic,
+    arrivalDate: p.arrival_date ? new Date(p.arrival_date * 1000) : null,
+    failureCode: p.failure_code ?? null,
+    balanceTransaction: id(p.balance_transaction),
+    livemode: p.livemode,
+    created: new Date(p.created * 1000),
+  };
 }

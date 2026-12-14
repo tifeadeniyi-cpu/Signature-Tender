@@ -2,13 +2,15 @@ import 'server-only';
 import type Stripe from 'stripe';
 import {
   knownStripeCharges,
+  recordPayout,
   revenueMissingCharges,
+  runLedgerChecks,
   runRevenueReconciliation,
   type ReconcileStripeSide,
 } from '@st/core';
 import { db } from '@/lib/db';
 import { stripe, stripeConfigured } from '@/lib/stripe';
-import { syncCharge } from '@/lib/revenue-sync';
+import { payoutFacts, syncCharge } from '@/lib/revenue-sync';
 
 const id = (v: string | { id: string } | null | undefined) =>
   v == null ? null : typeof v === 'string' ? v : v.id;
@@ -55,5 +57,17 @@ export async function reconcileRevenue(staffUserId: string | null) {
       side.error = 'Stripe could not be reached; only our own records were checked.';
     }
   }
-  return runRevenueReconciliation(db(), staffUserId, side);
+  const r = await runRevenueReconciliation(db(), staffUserId, side);
+  // Sales & Usage Ledger: recent payouts (in case a payout event was missed), then the ledger's
+  // own checks (duplicate grants, unsent charged requests, unmatched refunds, thresholds).
+  if (stripeConfigured()) {
+    try {
+      const payouts = await stripe().payouts.list({ limit: 20 });
+      for (const p of payouts.data) await recordPayout(db(), payoutFacts(p));
+    } catch (err) {
+      console.error('Stripe payout sync failed', err);
+    }
+  }
+  const ledger = await runLedgerChecks(db(), staffUserId);
+  return { ...r, exceptions: r.exceptions + ledger };
 }
