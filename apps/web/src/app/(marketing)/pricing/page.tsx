@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { fromMinorUnits } from '@st/core';
+import { fromMinorUnits, productCode } from '@st/core';
 import { Check } from 'lucide-react';
 import { getLocalizedPricing, getSelectableMarkets } from '@/lib/localized-pricing';
 import { CountrySelector } from '@/components/pricing/country-selector';
@@ -110,6 +110,7 @@ export default async function PricingPage() {
           {plans.map((p) => (
             <li
               key={p.code}
+              data-track={productCode('plan', p.code)}
               className="flex flex-col rounded-2xl border border-border bg-white p-5 shadow-card"
             >
               <h3 className="font-display text-xl">{p.name}</h3>
@@ -155,7 +156,11 @@ export default async function PricingPage() {
         </dl>
         <p className="mt-8 text-sm">
           Need a custom signature too?{' '}
-          <Link href="/signature-studio" className="font-semibold text-primary hover:underline">
+          <Link
+            href="/signature-studio"
+            data-track="product:studio_start"
+            className="font-semibold text-primary hover:underline"
+          >
             Design one in Signature Studio
           </Link>
           .

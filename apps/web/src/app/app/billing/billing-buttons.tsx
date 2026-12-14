@@ -12,6 +12,7 @@ export function ActionButton({
   disabled,
   describedBy,
   className,
+  track,
 }: {
   action: (prev: BillingActionState) => Promise<BillingActionState>;
   label: string;
@@ -19,6 +20,8 @@ export function ActionButton({
   disabled?: boolean;
   describedBy?: string;
   className?: string;
+  /** Click code for Website Analytics, such as `product:plan_pro`. */
+  track?: string;
 }) {
   const [state, run, pending] = useActionState(action, null);
   return (
@@ -29,6 +32,7 @@ export function ActionButton({
         loading={pending}
         disabled={disabled}
         aria-describedby={describedBy}
+        data-track={track}
         className="w-full"
       >
         {label}

@@ -248,6 +248,13 @@
       "breakpoints": true
     },
     {
+      "idx": 35,
+      "version": "7",
+      "when": 1794719515123,
+      "tag": "0035_analytics_tracking",
+      "breakpoints": true
+    },
+    {
       "idx": 36,
       "version": "7",
       "when": 1794719516123,
@@ -301,6 +308,13 @@
       "version": "7",
       "when": 1797013344374,
       "tag": "0043_revenue_complimentary",
+      "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1797013350000,
+      "tag": "0044_website_analytics",
       "breakpoints": true
     }
   ]

@@ -18,6 +18,7 @@ import {
   Globe,
   type LucideIcon,
   ChartColumn,
+  MousePointerClick,
   Landmark,
 } from 'lucide-react';
 import { BRAND_ASSETS } from '@/lib/brand-assets';
@@ -38,6 +39,12 @@ const SECTIONS: Section[] = [
     href: '/admin/performance',
     label: 'Platform Performance',
     icon: ChartColumn,
+    permission: 'analytics.view',
+  },
+  {
+    href: '/admin/website',
+    label: 'Website Analytics',
+    icon: MousePointerClick,
     permission: 'analytics.view',
   },
   {
