@@ -1,4 +1,4 @@
-import { formatMoney, bundleSavingsPercent } from '@st/core';
+import { formatMoney, bundleSavingsPercent, productCode } from '@st/core';
 import { cn } from '@/lib/cn';
 
 type Price = {
@@ -22,6 +22,7 @@ export function PricingStrip({ prices }: { prices: Price[] }) {
         return (
           <li
             key={p.code}
+            data-track={productCode('price', p.code)}
             className={cn(
               'flex flex-col items-center rounded-xl border p-4 text-center',
               featured ? 'border-primary bg-primary text-white' : 'border-border bg-white',

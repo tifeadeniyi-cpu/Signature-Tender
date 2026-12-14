@@ -220,13 +220,6 @@
       "breakpoints": true
     },
     {
-      "idx": 31,
-      "version": "7",
-      "when": 1794713700000,
-      "tag": "0031_command_center",
-      "breakpoints": true
-    },
-    {
       "idx": 32,
       "version": "7",
       "when": 1794709533707,
@@ -241,10 +234,24 @@
       "breakpoints": true
     },
     {
+      "idx": 31,
+      "version": "7",
+      "when": 1794713700000,
+      "tag": "0031_command_center",
+      "breakpoints": true
+    },
+    {
       "idx": 34,
       "version": "7",
       "when": 1794713782843,
       "tag": "0034_platform_performance",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1794719515123,
+      "tag": "0035_analytics_tracking",
       "breakpoints": true
     },
     {
@@ -301,6 +308,13 @@
       "version": "7",
       "when": 1797013344374,
       "tag": "0043_revenue_complimentary",
+      "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1797013350000,
+      "tag": "0044_website_analytics",
       "breakpoints": true
     },
     {

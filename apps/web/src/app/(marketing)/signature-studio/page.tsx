@@ -148,7 +148,7 @@ export default async function SignatureStudioPage({ searchParams }: { searchPara
               Design a signature that looks and feels uniquely yours. Personalize every letter, curve, and flourish. Download your finished design for just {price}.
             </p>
             <div className="mt-8 flex flex-wrap gap-3">
-              <a href="#studio" className={buttonClass('gold', 'lg')}>
+              <a href="#studio" data-track="product:studio_start" className={buttonClass('gold', 'lg')}>
                 Design My Signature — Free Preview
               </a>
               <a href="#styles" className={buttonClass('inverse', 'lg')}>
@@ -232,7 +232,7 @@ export default async function SignatureStudioPage({ searchParams }: { searchPara
           ))}
         </ul>
         <p className="mt-6 text-center">
-          <a href="#studio" className={buttonClass('primary', 'lg')}>
+          <a href="#studio" data-track="product:studio_start" className={buttonClass('primary', 'lg')}>
             Start Designing <ArrowRight className="size-4" aria-hidden />
           </a>
         </p>
