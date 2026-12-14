@@ -29,6 +29,7 @@ import {
 } from '@st/core/studio/server';
 import { studioDeps, studioSettings } from '@/lib/studio';
 import { sendInvitations } from '@/lib/signing-mail';
+import { sendCheckoutAlert } from '@/lib/checkout-alert';
 
 export const dynamic = 'force-dynamic';
 
@@ -131,32 +132,36 @@ async function cardSaved(s: Stripe.Checkout.Session) {
     });
 }
 
+/** A paid (or free) checkout finished: grant, unlock or link whatever was bought. */
+async function checkoutCompleted(s: Stripe.Checkout.Session) {
+  if (s.mode === 'setup') {
+    if (s.metadata?.st_purpose === 'card_on_file') await cardSaved(s);
+    return;
+  }
+  if (isStudio(s)) {
+    await studioCompleted(s);
+    return;
+  }
+  const out = await applyCheckoutCompleted(db(), checkoutFacts(s));
+  if (out.action === 'dispatch') {
+    await dispatchPaid(out.requestId, out.dispatchAs);
+    await referralStep(() => qualifyReferralPayment(db(), out.paymentId));
+  }
+  // Sessions without our metadata are matched by their id instead.
+  if (out.action === 'none' && out.reason === 'unknown_session') await studioCompleted(s);
+}
+
 async function handle(event: Stripe.Event) {
   switch (event.type) {
     case 'payment_method.detached':
       await clearCardOnFile(db(), event.data.object.id);
       return;
     case 'checkout.session.completed':
-    case 'checkout.session.async_payment_succeeded': {
-      if (event.data.object.mode === 'setup') {
-        if (event.data.object.metadata?.st_purpose === 'card_on_file')
-          await cardSaved(event.data.object);
-        return;
-      }
-      if (isStudio(event.data.object)) {
-        await studioCompleted(event.data.object);
-        return;
-      }
-      const out = await applyCheckoutCompleted(db(), checkoutFacts(event.data.object));
-      if (out.action === 'dispatch') {
-        await dispatchPaid(out.requestId, out.dispatchAs);
-        await referralStep(() => qualifyReferralPayment(db(), out.paymentId));
-      }
-      // Sessions without our metadata are matched by their id instead.
-      if (out.action === 'none' && out.reason === 'unknown_session')
-        await studioCompleted(event.data.object);
+    case 'checkout.session.async_payment_succeeded':
+      await checkoutCompleted(event.data.object);
+      // Owner alert after the payment work succeeded; never fails the webhook.
+      await sendCheckoutAlert(event.data.object);
       return;
-    }
     case 'checkout.session.expired':
       await applyCheckoutClosed(db(), event.data.object.id, 'expired');
       await applyStudioCheckoutClosed(db(), event.data.object.id, 'expired');
