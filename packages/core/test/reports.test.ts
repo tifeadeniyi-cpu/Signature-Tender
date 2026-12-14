@@ -312,10 +312,10 @@ describe('admin roles and the audit trail', () => {
     await owner_.db.execute(
       sql`insert into platform_admins (user_id, role) values (${founder}, 'founder')`,
     );
-    // A grant without a role gets read-only analytics.
+    // A grant without a role gets read-only analytics and revenue totals (no transaction details).
     expect(await getAdminAccess(db, { userId: analyst })).toEqual({
       role: 'analyst',
-      permissions: ['analytics.view'],
+      permissions: ['analytics.view', 'revenue.aggregates'],
     });
     expect((await getAdminAccess(db, { userId: founder })).permissions).toContain('audit.view');
     expect(await getAdminAccess(db, { userId: owner })).toEqual({ role: null, permissions: [] });

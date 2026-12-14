@@ -15,3 +15,4 @@ export * from './studio';
 export * from './integrations';
 export * from './referrals';
 export * from './pricing';
+export * from './revenue';
