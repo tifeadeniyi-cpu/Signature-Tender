@@ -393,7 +393,7 @@ export function Panel({
   return (
     <section
       className={cn(
-        'flex flex-col gap-3 rounded-2xl border border-border bg-white p-5 shadow-card',
+        'flex min-w-0 flex-col gap-3 rounded-2xl border border-border bg-white p-5 shadow-card',
         className,
       )}
     >
