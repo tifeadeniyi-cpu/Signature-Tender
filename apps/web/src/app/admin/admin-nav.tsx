@@ -18,6 +18,7 @@ import {
   Globe,
   type LucideIcon,
   ChartColumn,
+  MousePointerClick,
   Landmark,
   BookOpenCheck,
 } from 'lucide-react';
@@ -39,6 +40,12 @@ const SECTIONS: Section[] = [
     href: '/admin/performance',
     label: 'Platform Performance',
     icon: ChartColumn,
+    permission: 'analytics.view',
+  },
+  {
+    href: '/admin/website',
+    label: 'Website Analytics',
+    icon: MousePointerClick,
     permission: 'analytics.view',
   },
   {

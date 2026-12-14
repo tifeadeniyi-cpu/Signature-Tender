@@ -602,7 +602,7 @@ export function StudioEditor({
                 : `Sign in and download it for ${price}. No subscription.`}
           </p>
         </div>
-        <Button type="button" onClick={() => void download()} loading={busy || pay.busy} disabled={!settings.purchasesEnabled} variant="gold">
+        <Button type="button" data-track="product:studio_buy" onClick={() => void download()} loading={busy || pay.busy} disabled={!settings.purchasesEnabled} variant="gold">
           {complimentary ? 'Download — Free' : signedIn ? `Download — ${price}` : `Sign In to Download — ${price}`}
         </Button>
       </div>

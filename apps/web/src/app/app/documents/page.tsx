@@ -46,6 +46,7 @@ import { cn } from '@/lib/cn';
 import { DocumentDrawerHost } from '@/components/documents/drawer/document-drawer';
 import { documentReference } from '@/lib/document-summary';
 import type { DocumentStatus } from '@st/core';
+import { CreditBalanceWidget, LowCreditReminder } from '@/components/billing/credits';
 
 export const metadata = { title: 'Documents' };
 
@@ -101,6 +102,12 @@ export default async function DocumentsPage({ searchParams }: { searchParams: Pr
           ) : null
         }
       />
+      {canCreate ? (
+        <div className="mb-4 flex flex-col gap-3">
+          <LowCreditReminder />
+          <CreditBalanceWidget />
+        </div>
+      ) : null}
     </>
   );
 

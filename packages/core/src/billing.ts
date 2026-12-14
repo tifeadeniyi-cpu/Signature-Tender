@@ -14,6 +14,7 @@ import { getConfigValue } from './config';
 import { reverseReferralForPayment, type ReferralNotice } from './referrals';
 import { activeGlobalVersionId, planTermsFor } from './pricing';
 import { resolveCheckoutPrice } from './pricing-engine-db';
+import { findPack, loadCreditOffers, requestOptionOf } from './credit-offers';
 
 /**
  * Billing and credits (spec Part 3). One signing request costs one credit. Credits come from
@@ -609,7 +610,15 @@ export const checkoutInput = z.discriminatedUnion('kind', [
     priceCode: z.string().min(1).max(64),
     countryCode: shopCountry,
   }),
-  z.object({ kind: z.literal('request'), requestId: uuid, countryCode: shopCountry }),
+  z.object({
+    kind: z.literal('request'),
+    requestId: uuid,
+    countryCode: shopCountry,
+    /** single: this request only. pack: a credit pack that also pays for this request.
+     *  single_plus_pack: this request plus a pack for later. Prices always come from the server. */
+    option: z.enum(['single', 'pack', 'single_plus_pack']).default('single'),
+    packCode: z.string().min(1).max(64).optional(),
+  }),
   z.object({
     kind: z.literal('subscription'),
     planCode: z.string().min(1).max(64),
@@ -630,7 +639,7 @@ interface LocalPrice {
  * subscription keeps paying in its subscription's currency, because Stripe ties a customer's
  * invoices to one currency.
  */
-async function localPrice(
+export async function localPrice(
   tx: Tx,
   acct: { planPriceVersionId: string | null } | null | undefined,
   productCode: string,
@@ -657,7 +666,9 @@ async function localPrice(
   }
   return { amountCents: r.unitAmount, currency: r.currency, priceVersionId: r.priceVersionId };
 }
-export type CheckoutInput = z.infer<typeof checkoutInput>;
+export type CheckoutInput = z.input<typeof checkoutInput>;
+
+type LineItem = { name: string; description: string; amountCents: number; currency: string };
 
 export interface CheckoutPlan {
   paymentId: string;
@@ -666,7 +677,12 @@ export interface CheckoutPlan {
   customerId: string | null;
   customerEmail: string;
   mode: 'payment' | 'subscription';
-  lineItem: { name: string; description: string; amountCents: number; currency: string };
+  lineItem: LineItem;
+  /** Everything on the receipt, in order. Their amounts add up to the payment's amount. */
+  lineItems: LineItem[];
+  /** Codes only, never document content: safe to give to Stripe as metadata. */
+  option: string | null;
+  packCode: string | null;
   planCode: string | null;
   requestId: string | null;
   documentId: string | null;
@@ -708,6 +724,9 @@ export async function beginCheckout(
     let plan: CheckoutPlan['lineItem'];
     let mode: CheckoutPlan['mode'] = 'payment';
     let documentId: string | null = null;
+    let extra: LineItem | null = null;
+    let option: string | null = null;
+    let packCode: string | null = null;
 
     if (input.kind === 'credits') {
       const [price] = await tx
@@ -760,25 +779,25 @@ export async function beginCheckout(
           : null;
       const price = local ? { ...base, ...local } : base;
       documentId = req.documentId;
+      // Stripe sees product names and codes only; the document title stays in our own records.
       plan = self
         ? {
             name: 'Signature Tender: sign it yourself',
-            description: `Sign "${req.title.slice(0, 120)}" yourself, with a Certificate of Completion.`,
+            description: 'Sign your own document, with a Certificate of Completion.',
             amountCents: price.amountCents,
             currency: price.currency,
           }
         : {
             name: `Signature Tender: signing request`,
-            description: `Send "${req.title.slice(0, 120)}" for signature. Includes up to five signers.`,
+            description: 'Send one document for signature. Includes up to five signers.',
             amountCents: price.amountCents,
             currency: price.currency,
           };
+      const title = req.title.slice(0, 120);
       values = {
         workspaceId,
         kind: 'request',
-        description: self
-          ? `Sign it yourself: ${req.title.slice(0, 120)}`
-          : `Signing request: ${req.title.slice(0, 120)}`,
+        description: self ? `Sign it yourself: ${title}` : `Signing request: ${title}`,
         priceCode: self
           ? SELF_SIGN_PRICE_CODE
           : price.source === 'single'
@@ -793,6 +812,65 @@ export async function beginCheckout(
         billingCountry: country,
         createdBy: actor.userId,
       };
+      // Credit upsell: a pack bought in the same checkout. Never offered for "sign it yourself".
+      if (input.option !== 'single') {
+        if (self)
+          throw new AppError('invalid', 'Credit packs cannot be added when you sign it yourself.');
+        // Priced for the same country as the request, so both share one currency.
+        const pack = findPack(await loadCreditOffers(tx, workspaceId, country), input.packCode);
+        if (pack && pack.currency.toUpperCase() !== price.currency.toUpperCase())
+          throw new AppError('invalid', 'That credit pack is not available.');
+        if (!pack) throw new AppError('invalid', 'That credit pack is not available.');
+        const packItem: LineItem = {
+          name: `Signature Tender: ${pack.credits} signing credits`,
+          description:
+            input.option === 'pack'
+              ? `${pack.credits} prepaid signing credits. One pays for the request you are sending now. Purchased credits do not expire.`
+              : `${pack.credits} prepaid signing credits for future documents. Purchased credits do not expire.`,
+          amountCents: pack.amountCents,
+          currency: pack.currency,
+        };
+        if (input.option === 'pack') {
+          plan = packItem;
+          values = {
+            ...values,
+            description: `${pack.name}, 1 used for: ${title}`,
+            priceCode: pack.code,
+            credits: pack.credits,
+            amountCents: pack.amountCents,
+            priceVersionId:
+              pack.priceVersionId ??
+              (await activeGlobalVersionId(tx, pack.code, pack.currency.toUpperCase())),
+          };
+        } else {
+          extra = packItem;
+          values = {
+            ...values,
+            description: `Signing request + ${pack.credits} credits: ${title}`,
+            credits: 1 + pack.credits,
+            amountCents: price.amountCents + pack.amountCents,
+          };
+        }
+        option = input.option;
+        packCode = pack.code;
+        await recordAudit(tx, {
+          workspaceId,
+          actorUserId: actor.userId,
+          action: 'billing.credit_upsell_selected',
+          targetType: 'signing_request',
+          targetId: req.id,
+          metadata: {
+            option: input.option,
+            packCode: pack.code,
+            packCredits: pack.credits,
+            packAmountCents: pack.amountCents,
+            requestAmountCents: input.option === 'pack' ? 0 : price.amountCents,
+            currency: pack.currency,
+          },
+        });
+      } else if (!self) {
+        option = 'single';
+      }
     } else {
       const [p] = await tx
         .select()
@@ -842,6 +920,9 @@ export async function beginCheckout(
       customerEmail: me?.email ?? '',
       mode,
       lineItem: plan,
+      lineItems: extra ? [plan, extra] : [plan],
+      option,
+      packCode: packCode ?? (input.kind === 'credits' ? input.priceCode : null),
       planCode: values.planCode ?? null,
       requestId: values.requestId ?? null,
       documentId,
@@ -904,7 +985,14 @@ export async function attachCheckoutSession(
       action: 'billing.checkout_started',
       targetType: 'payment',
       targetId: p.id,
-      metadata: { kind: p.kind, amountCents: p.amountCents, currency: p.currency },
+      metadata: {
+        kind: p.kind,
+        option: requestOptionOf(p),
+        priceCode: p.priceCode,
+        credits: p.credits,
+        amountCents: p.amountCents,
+        currency: p.currency,
+      },
       ...meta,
     });
   });
@@ -1339,6 +1427,21 @@ export async function applySubscription(db: Database, f: SubscriptionFacts) {
       })
       .where(eq(schema.billingAccounts.workspaceId, workspaceId));
     if (ended) await expireAllowance(tx, workspaceId, `expire:sub_end:${f.subscriptionId}`);
+
+    // Lifecycle for reporting: cancellations requested or withdrawn, and subscriptions ending.
+    const planCode = plan?.code ?? byCustomer?.planCode ?? null;
+    if (ended) {
+      await recordSubscriptionEvent(tx, workspaceId, 'ended', f.subscriptionId, planCode);
+    } else if (byCustomer && f.cancelAtPeriodEnd !== byCustomer.cancelAtPeriodEnd) {
+      const period = f.currentPeriodEnd?.getTime() ?? 0;
+      await recordSubscriptionEvent(
+        tx,
+        workspaceId,
+        f.cancelAtPeriodEnd ? 'cancel_requested' : 'cancel_withdrawn',
+        `${f.subscriptionId}:${period}`,
+        planCode,
+      );
+    }
   });
 }
 
@@ -1360,6 +1463,35 @@ export interface InvoiceFacts {
   /** The subscription period this invoice pays for, when it is a subscription invoice. */
   periodStart: Date | null;
   periodEnd: Date | null;
+  /** Stripe has tried to collect payment (a renewal still open after a try has failed). */
+  attempted?: boolean;
+}
+
+type SubscriptionEventKind =
+  'started' | 'renewed' | 'renewal_failed' | 'cancel_requested' | 'cancel_withdrawn' | 'ended';
+
+/** Records a subscription lifecycle event once per Stripe reference (retries are ignored). */
+async function recordSubscriptionEvent(
+  tx: Tx,
+  workspaceId: string,
+  kind: SubscriptionEventKind,
+  ref: string,
+  planCode: string | null,
+) {
+  await tx
+    .insert(schema.subscriptionEvents)
+    .values({ workspaceId, kind, ref, planCode })
+    .onConflictDoNothing();
+}
+
+/** The lifecycle event a subscription invoice represents, if any. */
+export function invoiceLifecycleKind(f: InvoiceFacts): SubscriptionEventKind | null {
+  if (!f.subscriptionId) return null;
+  if (f.status === 'paid' && f.billingReason === 'subscription_create') return 'started';
+  if (f.billingReason !== 'subscription_cycle') return null;
+  if (f.status === 'paid') return 'renewed';
+  if (f.status === 'open' && f.attempted) return 'renewal_failed';
+  return null;
 }
 
 /**
@@ -1397,6 +1529,9 @@ export async function applyInvoice(db: Database, f: InvoiceFacts) {
         target: schema.invoices.stripeInvoiceId,
         set: { ...row, updatedAt: new Date() },
       });
+
+    const kind = invoiceLifecycleKind(f);
+    if (kind) await recordSubscriptionEvent(tx, workspaceId, kind, f.invoiceId, f.planCode);
 
     if (!f.subscriptionId || f.status !== 'paid') return;
     const plan = f.planCode
@@ -1595,6 +1730,27 @@ export async function getCheckoutStatus(db: Database, actor: ActorContext, sessi
       documentId = r?.documentId ?? null;
       requestStatus = r?.status ?? null;
     }
+    // "Purchase successful": what was bought, what the current request used, what is left.
+    const option = requestOptionOf(p);
+    const [hold] = p.requestId
+      ? await tx
+          .select({ bucket: schema.creditHolds.bucket, status: schema.creditHolds.status })
+          .from(schema.creditHolds)
+          .where(eq(schema.creditHolds.requestId, p.requestId))
+      : [];
+    const usedNow = hold && hold.status !== 'restored' ? 1 : 0;
+    let receiptUrl: string | null = null;
+    if (p.stripeInvoiceId) {
+      const [inv] = await tx
+        .select({ hostedUrl: schema.invoices.hostedUrl, pdfUrl: schema.invoices.pdfUrl })
+        .from(schema.invoices)
+        .where(eq(schema.invoices.stripeInvoiceId, p.stripeInvoiceId));
+      receiptUrl = inv?.hostedUrl ?? inv?.pdfUrl ?? null;
+    }
+    const canSeeBalance =
+      (await permitted(tx, p.workspaceId, 'billing.manage')) ||
+      (await permitted(tx, p.workspaceId, 'documents.send'));
+    const balances = canSeeBalance ? await getBalances(tx, p.workspaceId) : null;
     return {
       kind: p.kind,
       status: p.status,
@@ -1605,6 +1761,11 @@ export async function getCheckoutStatus(db: Database, actor: ActorContext, sessi
       documentId,
       requestStatus,
       selfSign: p.priceCode === SELF_SIGN_PRICE_CODE,
+      option,
+      usedNow,
+      receiptUrl,
+      purchasedBalance: balances?.purchased ?? null,
+      availableBalance: balances?.available ?? null,
     };
   });
 }
