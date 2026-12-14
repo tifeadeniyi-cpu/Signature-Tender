@@ -1,4 +1,5 @@
 import 'server-only';
+import { env } from './env';
 
 /**
  * Guards for the privacy-first measurement endpoints. They accept only small same-origin JSON
@@ -33,6 +34,9 @@ async function addressKey(req: Request): Promise<string> {
 }
 
 async function limited(req: Request, perMinute: number): Promise<boolean> {
+  // The browser test suite loads hundreds of pages a minute from one address; like sign-in
+  // rate limits, this one is off only in the test environment.
+  if (env().APP_ENV === 'test') return false;
   const now = Date.now();
   if (hits.size > 5000) for (const [k, v] of hits) if (v.reset < now) hits.delete(k);
   const key = `${new URL(req.url).pathname}:${await addressKey(req)}`;
