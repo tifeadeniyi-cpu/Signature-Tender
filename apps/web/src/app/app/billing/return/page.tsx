@@ -7,6 +7,9 @@ import { requireUser } from '@/lib/session';
 import { Card } from '@/components/ui/card';
 import { buttonClass } from '@/components/ui/button';
 import { AutoRefresh } from './auto-refresh';
+import { GoogleTag } from '@/components/analytics/google-tag';
+import { PurchaseConversion } from '@/components/analytics/purchase-conversion';
+import { GOOGLE_ADS_PURCHASE_LABEL, GOOGLE_TAG_ID } from '@/lib/google-tag';
 
 export const metadata = { title: 'Payment' };
 
@@ -65,6 +68,13 @@ export default async function CheckoutReturn({
                     : `${status.credits} ${status.credits === 1 ? 'credit has' : 'credits have'} been added to your workspace.`}
             </p>
             {status.kind === 'request' && status.selfSign ? <AutoRefresh /> : null}
+            {status.status === 'paid' && session_id && GOOGLE_TAG_ID && GOOGLE_ADS_PURCHASE_LABEL ? (
+              <>
+                <GoogleTag />
+                <PurchaseConversion tagId={GOOGLE_TAG_ID} label={GOOGLE_ADS_PURCHASE_LABEL} transactionId={session_id}
+                  value={status.amountCents / 100} currency={status.currency.toUpperCase()} />
+              </>
+            ) : null}
           </>
         ) : failed ? (
           <>
