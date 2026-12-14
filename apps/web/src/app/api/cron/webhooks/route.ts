@@ -6,6 +6,7 @@ import { storage } from '@/lib/storage';
 import { dispatchNotifications } from '@/lib/notifications';
 import { runWebhookDispatch } from '@/lib/webhooks';
 import { integrationSecretsReady, runIntegrationJobQueue } from '@/lib/integrations';
+import { reconcileRevenue } from '@/lib/revenue-reconcile';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -60,5 +61,11 @@ export async function GET(req: Request) {
       })
     : { skipped: 'secrets key missing' };
   console.log(JSON.stringify({ event: 'integrations.jobs', ...integrations }));
-  return Response.json({ webhooks: result ?? { skipped: true }, finishing, integrations });
+  // Daily finance reconciliation (Transactions & Revenue alerts). Read-only towards Stripe.
+  const reconciliation = await reconcileRevenue(null).catch((err) => {
+    console.error('[revenue] reconciliation failed', err);
+    return { error: true };
+  });
+  console.log(JSON.stringify({ event: 'revenue.reconciliation', ...reconciliation }));
+  return Response.json({ webhooks: result ?? { skipped: true }, finishing, integrations, reconciliation });
 }

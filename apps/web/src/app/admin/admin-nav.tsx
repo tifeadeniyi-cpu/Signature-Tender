@@ -1,7 +1,7 @@
 'use client';
 import Image from 'next/image';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useSearchParams } from 'next/navigation';
 import { useSyncExternalStore } from 'react';
 import {
   LayoutDashboard,
@@ -19,12 +19,21 @@ import {
   type LucideIcon,
   ChartColumn,
   MousePointerClick,
+  Landmark,
 } from 'lucide-react';
 import { BRAND_ASSETS } from '@/lib/brand-assets';
 import { cn } from '@/lib/cn';
 
 /** Each section names the permission it needs; the server passes the viewer's permissions. */
-const SECTIONS: { href: string; label: string; icon: LucideIcon; permission: string }[] = [
+interface Section {
+  href: string;
+  label: string;
+  icon: LucideIcon;
+  permission: string;
+  /** Sub-pages shown under the section while it is open, as ?tab= values. */
+  children?: { tab: string; label: string; permission?: string }[];
+}
+const SECTIONS: Section[] = [
   { href: '/admin', label: 'Command Center', icon: LayoutDashboard, permission: 'analytics.view' },
   {
     href: '/admin/performance',
@@ -43,6 +52,20 @@ const SECTIONS: { href: string; label: string; icon: LucideIcon; permission: str
     label: 'Organizations',
     icon: Building2,
     permission: 'analytics.view',
+  },
+  {
+    href: '/admin/revenue',
+    label: 'Transactions & Revenue',
+    icon: Landmark,
+    permission: 'revenue.aggregates',
+    children: [
+      { tab: 'overview', label: 'Overview' },
+      { tab: 'transactions', label: 'Transactions', permission: 'revenue.view' },
+      { tab: 'subscriptions', label: 'Subscriptions', permission: 'revenue.view' },
+      { tab: 'credits', label: 'Credits', permission: 'revenue.view' },
+      { tab: 'refunds', label: 'Refunds & Disputes', permission: 'revenue.view' },
+      { tab: 'analytics', label: 'Revenue Analytics' },
+    ],
   },
   {
     href: '/admin/signature-studio',
@@ -82,16 +105,21 @@ function isActive(path: string, href: string) {
 
 function Links({ permissions, collapsed }: { permissions: string[]; collapsed?: boolean }) {
   const path = usePathname();
+  const tab = useSearchParams().get('tab') ?? 'overview';
   return (
     <ul className="flex flex-col gap-1">
       {SECTIONS.filter((s) => permissions.includes(s.permission)).map(
-        ({ href, label, icon: Icon }) => {
+        ({ href, label, icon: Icon, children }) => {
           const active = isActive(path, href);
+          const subs =
+            active && !collapsed && children
+              ? children.filter((c) => !c.permission || permissions.includes(c.permission))
+              : [];
           return (
             <li key={href}>
               <Link
                 href={href}
-                aria-current={active ? 'page' : undefined}
+                aria-current={active ? (subs.length ? 'true' : 'page') : undefined}
                 title={collapsed ? label : undefined}
                 aria-label={collapsed ? label : undefined}
                 className={cn(
@@ -105,6 +133,29 @@ function Links({ permissions, collapsed }: { permissions: string[]; collapsed?: 
                 <Icon className="size-5 shrink-0" aria-hidden />
                 {collapsed ? null : label}
               </Link>
+              {subs.length ? (
+                <ul className="mt-1 flex flex-col gap-0.5 pl-9" aria-label={`${label} sections`}>
+                  {subs.map((c) => {
+                    const on = path === href && c.tab === tab;
+                    return (
+                      <li key={c.tab}>
+                        <Link
+                          href={c.tab === 'overview' ? href : `${href}?tab=${c.tab}`}
+                          aria-current={on ? 'page' : undefined}
+                          className={cn(
+                            'block rounded-md px-3 py-1.5 text-sm transition-colors',
+                            on
+                              ? 'bg-soft-gold font-semibold text-heading'
+                              : 'text-slate-300 hover:bg-navy-royal hover:text-white',
+                          )}
+                        >
+                          {c.label}
+                        </Link>
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : null}
             </li>
           );
         },
