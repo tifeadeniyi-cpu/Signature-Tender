@@ -112,7 +112,7 @@ export default async function HomePage() {
               <CloudUpload className="size-10 text-primary" aria-hidden />
               <p className="text-sm font-medium">Upload your PDF, add signers, and send.</p>
               <p className="text-xs text-slate-text">
-                Document upload opens in the next release. Create your free account now.
+                Create your free account, then upload your PDF and pay only when you send.
               </p>
             </div>
             <ButtonLink href="/sign-up" size="lg" className="mt-5 w-full">

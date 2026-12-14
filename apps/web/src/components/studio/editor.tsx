@@ -96,8 +96,11 @@ export function StudioEditor({
   saved = [],
   resume,
   context = 'public',
+  complimentary = false,
 }: {
   settings: PublicStudioSettings;
+  /** The signed-in account unlocks designs for free (see isComplimentaryUser). */
+  complimentary?: boolean;
   signedIn: boolean;
   saved?: SavedDesign[];
   /** A design to open (after sign-in, or from the library). */
@@ -127,7 +130,7 @@ export function StudioEditor({
   const [status, setStatus] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [authOpen, setAuthOpen] = useState(false);
-  const pay = useStudioPayment();
+  const pay = useStudioPayment((p) => onPaid(p));
   const [paid, setPaid] = useState<PaidDesign | null>(null);
   const libraryHref = context === 'app' ? '/app/signature-studio/library' : '/signature-studio/library';
   const uploads = useRef(new Map<string, string>());
@@ -592,11 +595,15 @@ export function StudioEditor({
         <div>
           <p className="font-display text-lg">Like your design?</p>
           <p className="text-sm text-white/80">
-            {signedIn ? `Download it in high resolution for ${price}. No subscription.` : `Sign in and download it for ${price}. No subscription.`}
+            {complimentary
+              ? 'Download it in high resolution. Free on your account.'
+              : signedIn
+                ? `Download it in high resolution for ${price}. No subscription.`
+                : `Sign in and download it for ${price}. No subscription.`}
           </p>
         </div>
         <Button type="button" onClick={() => void download()} loading={busy || pay.busy} disabled={!settings.purchasesEnabled} variant="gold">
-          {signedIn ? `Download — ${price}` : `Sign In to Download — ${price}`}
+          {complimentary ? 'Download — Free' : signedIn ? `Download — ${price}` : `Sign In to Download — ${price}`}
         </Button>
       </div>
       {!settings.purchasesEnabled ? (

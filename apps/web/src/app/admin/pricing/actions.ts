@@ -36,15 +36,33 @@ export async function setPriceAction(input: {
   overage?: number | null;
   includedRequests?: number | null;
   reason: string;
+  /** Release straight away instead of leaving a draft. */
+  release?: boolean;
 }): Promise<PricingResult> {
   const actor = await staff();
+  const { release, ...price } = input;
+  let id: string;
   try {
-    await setWorkbookPrice(db(), actor, input);
+    id = (await setWorkbookPrice(db(), actor, price)).id;
   } catch (err) {
     return fail(err);
   }
   revalidatePath('/admin/pricing');
-  return { ok: true, message: 'Saved as a draft. Release it when you are ready.' };
+  if (!release) return { ok: true, message: 'Saved as a draft. Release it when you are ready.' };
+  try {
+    const r = await releasePrices(db(), actor, [id], { confirm: true });
+    revalidatePath('/pricing');
+    revalidatePath('/');
+    const first = r.failed[0];
+    if (first)
+      return {
+        ok: false,
+        message: `Saved as a draft, but it could not be released: ${first.message}`,
+      };
+  } catch (err) {
+    return fail(err);
+  }
+  return { ok: true, message: 'Price changed. New purchases use it now.' };
 }
 
 export async function releaseAction(ids: string[]): Promise<PricingResult> {
