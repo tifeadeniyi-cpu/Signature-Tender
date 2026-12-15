@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { createHash } from 'node:crypto';
 import { PDFDocument } from 'pdf-lib';
@@ -136,6 +136,8 @@ export const recipientInputSchema = z.object({
 const fraction = z.number().min(0).max(1);
 export const fieldInputSchema = z
   .object({
+    /** Stable id chosen by the editor, so a field keeps its identity across saves. */
+    id: z.string().uuid().optional(),
     recipientId: z.string().uuid(),
     type: z.enum(schema.fieldType.enumValues),
     page: z.number().int().min(1),
@@ -155,6 +157,139 @@ export const fieldInputSchema = z
     (f) => !['dropdown', 'radio'].includes(f.type) || (f.options?.length ?? 0) >= 2,
     'Add at least two options',
   );
+
+/** The independently saved parts of a draft. Each part is saved, versioned and checked on its own. */
+export type DraftSection = 'details' | 'recipients' | 'fields' | 'settings';
+export type SectionVersions = Record<DraftSection, string>;
+
+/**
+ * Thrown when a save was based on an older copy of a section than the one stored, for example
+ * because the draft was changed in another tab. Nothing is written.
+ */
+export class StaleDraftError extends AppError {
+  constructor(public readonly section: DraftSection) {
+    super(
+      'conflict',
+      'This draft was updated in another session. Review the latest changes before continuing.',
+    );
+    this.name = 'StaleDraftError';
+  }
+}
+
+const digest = (v: unknown) => createHash('sha256').update(JSON.stringify(v)).digest('hex').slice(0, 20);
+const byId = <T extends { id: string }>(rows: T[]) =>
+  [...rows].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+
+/**
+ * Content versions of each draft section. A save names the version it started from, and is refused
+ * if the stored section has changed since (optimistic concurrency without a revision column). The
+ * versions only depend on stored content, so the same data always gives the same version.
+ */
+export function computeSectionVersions(data: {
+  document: {
+    title: string;
+    documentType: string | null;
+    signingOrderEnabled: boolean;
+    settings: unknown;
+    emailMessage: string | null;
+  };
+  recipients: {
+    id: string;
+    name: string;
+    email: string;
+    role: string;
+    signingOrder: number;
+    authMethod: string;
+  }[];
+  fields: {
+    id: string;
+    recipientId: string;
+    type: string;
+    page: number;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    required: boolean;
+    label: string | null;
+    options: unknown;
+  }[];
+}): SectionVersions {
+  const d = data.document;
+  return {
+    details: digest([d.title, d.documentType]),
+    recipients: digest([
+      d.signingOrderEnabled,
+      byId(data.recipients).map((r) => [r.id, r.name, r.email, r.role, r.signingOrder, r.authMethod]),
+    ]),
+    fields: digest(
+      byId(data.fields).map((f) => [
+        f.id,
+        f.recipientId,
+        f.type,
+        f.page,
+        f.x,
+        f.y,
+        f.width,
+        f.height,
+        f.required,
+        f.label ?? null,
+        f.options ?? null,
+      ]),
+    ),
+    settings: digest([documentSettingsSchema.parse(d.settings ?? {}), d.emailMessage ?? null]),
+  };
+}
+
+async function readSectionVersions(tx: Tx, documentId: string): Promise<SectionVersions> {
+  const [doc] = await tx
+    .select()
+    .from(schema.documents)
+    .where(eq(schema.documents.id, documentId));
+  if (!doc) throw new AppError('not_found', 'Document not found');
+  const recipients = await tx
+    .select()
+    .from(schema.documentRecipients)
+    .where(eq(schema.documentRecipients.documentId, documentId));
+  const fields = await tx
+    .select()
+    .from(schema.documentFields)
+    .where(eq(schema.documentFields.documentId, documentId));
+  return computeSectionVersions({ document: doc, recipients, fields });
+}
+
+/** Refuses the save when `base` names an older copy of the section. No `base` skips the check (API). */
+async function checkBase(
+  tx: Tx,
+  documentId: string,
+  section: DraftSection,
+  base: string | undefined,
+) {
+  if (!base) return;
+  const current = await readSectionVersions(tx, documentId);
+  if (current[section] !== base) throw new StaleDraftError(section);
+}
+
+/**
+ * Records an edit in the audit log, but folds repeated autosaves of the same kind by the same person
+ * into one entry: a new entry is written only if their last entry for this document was a different
+ * action or is more than 10 minutes old.
+ */
+async function recordEditAudit(
+  tx: Tx,
+  input: Parameters<typeof recordAudit>[1] & { targetId: string },
+) {
+  const [last] = (await tx.execute(
+    sql`select action, occurred_at from audit_events where target_type = 'document' and target_id = ${input.targetId} and actor_user_id = ${input.actorUserId} order by seq desc limit 1`,
+  )) as unknown as { action: string; occurred_at: Date | string }[];
+  if (
+    last &&
+    last.action === input.action &&
+    Date.now() - new Date(last.occurred_at).getTime() < 10 * 60 * 1000
+  )
+    return;
+  await recordAudit(tx, input);
+}
 
 export interface PdfInfo {
   pageCount: number;
@@ -331,6 +466,7 @@ export async function getDocument(db: Database, actor: ActorContext, documentId:
       .orderBy(
         asc(schema.documentRecipients.signingOrder),
         asc(schema.documentRecipients.createdAt),
+        asc(schema.documentRecipients.id),
       );
     const fields = await tx
       .select()
@@ -346,6 +482,7 @@ export async function getDocument(db: Database, actor: ActorContext, documentId:
       recipients,
       fields,
       canEdit: Boolean(canEdit[0]?.ok),
+      versions: computeSectionVersions({ document: doc, recipients, fields }),
     };
   });
 }
@@ -380,21 +517,29 @@ async function beginEdit(tx: Tx, documentId: string) {
   return { workspaceId: doc.workspace_id, pageCount: doc.page_count ?? 0 };
 }
 
+/** Options shared by the draft save functions. */
+export interface DraftSaveOptions {
+  /** The section version the editor started from. Omit to skip the stale-copy check. */
+  base?: string;
+}
+
 export async function updateDocumentDetails(
   db: Database,
   actor: ActorContext,
   documentId: string,
   input: z.input<typeof documentDetailsSchema>,
   meta: Meta = {},
-) {
+  opts: DraftSaveOptions = {},
+): Promise<SectionVersions> {
   const data = documentDetailsSchema.parse(input);
-  await withActor(db, actor, async (tx) => {
+  return withActor(db, actor, async (tx) => {
     const { workspaceId } = await beginEdit(tx, documentId);
+    await checkBase(tx, documentId, 'details', opts.base);
     await tx
       .update(schema.documents)
       .set({ title: data.title, documentType: data.documentType })
       .where(eq(schema.documents.id, documentId));
-    await recordAudit(tx, {
+    await recordEditAudit(tx, {
       workspaceId,
       actorUserId: actor.userId,
       action: 'document.details_updated',
@@ -402,6 +547,7 @@ export async function updateDocumentDetails(
       targetId: documentId,
       ...meta,
     });
+    return readSectionVersions(tx, documentId);
   });
 }
 
@@ -412,7 +558,8 @@ export async function saveRecipients(
   input: { signingOrderEnabled: boolean; recipients: z.input<typeof recipientInputSchema>[] },
   limits: { maxSigners: number },
   meta: Meta = {},
-) {
+  opts: DraftSaveOptions = {},
+): Promise<SectionVersions> {
   const recipients = z
     .array(recipientInputSchema)
     .max(50, 'Too many recipients')
@@ -430,8 +577,11 @@ export async function saveRecipients(
       );
     seen.add(r.email);
   }
-  await withActor(db, actor, async (tx) => {
+  const ids = recipients.map((r) => r.id).filter(Boolean);
+  if (new Set(ids).size !== ids.length) throw new AppError('invalid', 'A recipient is listed twice.');
+  return withActor(db, actor, async (tx) => {
     const { workspaceId } = await beginEdit(tx, documentId);
+    await checkBase(tx, documentId, 'recipients', opts.base);
     const existing = await tx
       .select({ id: schema.documentRecipients.id })
       .from(schema.documentRecipients)
@@ -452,6 +602,7 @@ export async function saveRecipients(
           ),
         );
     }
+    const addedAt = Date.now();
     for (const [i, r] of recipients.entries()) {
       const values = {
         name: r.name,
@@ -467,7 +618,17 @@ export async function saveRecipients(
           .set(values)
           .where(eq(schema.documentRecipients.id, r.id));
       } else {
-        await tx.insert(schema.documentRecipients).values({ ...values, workspaceId, documentId });
+        // A new recipient keeps the id the editor gave it, so repeated autosaves update the same
+        // person instead of adding them again. An id owned by another document fails the insert.
+        // Distinct creation times keep the list in the order it was entered when there is no
+        // signing order (everyone is order 1).
+        await tx.insert(schema.documentRecipients).values({
+          ...values,
+          ...(r.id ? { id: r.id } : {}),
+          createdAt: new Date(addedAt + i),
+          workspaceId,
+          documentId,
+        });
       }
     }
     // Fields assigned to people who can no longer have fields are removed.
@@ -478,7 +639,7 @@ export async function saveRecipients(
       .update(schema.documents)
       .set({ signingOrderEnabled: input.signingOrderEnabled })
       .where(eq(schema.documents.id, documentId));
-    await recordAudit(tx, {
+    await recordEditAudit(tx, {
       workspaceId,
       actorUserId: actor.userId,
       action: 'document.recipients_updated',
@@ -487,6 +648,7 @@ export async function saveRecipients(
       metadata: { count: recipients.length, removed: removed.length },
       ...meta,
     });
+    return readSectionVersions(tx, documentId);
   });
 }
 
@@ -496,17 +658,21 @@ export async function saveFields(
   documentId: string,
   input: z.input<typeof fieldInputSchema>[],
   meta: Meta = {},
-) {
+  opts: DraftSaveOptions = {},
+): Promise<SectionVersions> {
   const fields = z.array(fieldInputSchema).max(500, 'Too many fields').parse(input);
-  await withActor(db, actor, async (tx) => {
+  const ids = fields.map((f) => f.id).filter(Boolean);
+  if (new Set(ids).size !== ids.length) throw new AppError('invalid', 'A field is listed twice.');
+  return withActor(db, actor, async (tx) => {
     const { workspaceId, pageCount } = await beginEdit(tx, documentId);
+    await checkBase(tx, documentId, 'fields', opts.base);
     const recips = await tx
       .select()
       .from(schema.documentRecipients)
       .where(eq(schema.documentRecipients.documentId, documentId));
-    const byId = new Map(recips.map((r) => [r.id, r]));
+    const byRecipient = new Map(recips.map((r) => [r.id, r]));
     for (const f of fields) {
-      const r = byId.get(f.recipientId);
+      const r = byRecipient.get(f.recipientId);
       if (!r)
         throw new AppError(
           'invalid',
@@ -520,27 +686,70 @@ export async function saveFields(
       if (f.page > pageCount)
         throw new AppError('invalid', 'A field is placed on a page that does not exist.');
     }
-    await tx.delete(schema.documentFields).where(eq(schema.documentFields.documentId, documentId));
-    if (fields.length) {
-      await tx.insert(schema.documentFields).values(
-        fields.map((f) => ({
-          ...f,
-          label: f.label ?? null,
-          options: f.options ?? null,
-          workspaceId,
-          documentId,
-        })),
-      );
+    // Fields are updated in place by id (not deleted and re-created), so each keeps its identity.
+    const existing = await tx
+      .select()
+      .from(schema.documentFields)
+      .where(eq(schema.documentFields.documentId, documentId));
+    const current = new Map(existing.map((f) => [f.id, f]));
+    const keep = new Set(ids);
+    const removed = existing.filter((f) => !keep.has(f.id)).map((f) => f.id);
+    if (removed.length)
+      await tx
+        .delete(schema.documentFields)
+        .where(
+          and(
+            eq(schema.documentFields.documentId, documentId),
+            inArray(schema.documentFields.id, removed),
+          ),
+        );
+    let changed = removed.length;
+    for (const f of fields) {
+      const values = {
+        recipientId: f.recipientId,
+        type: f.type,
+        page: f.page,
+        x: f.x,
+        y: f.y,
+        width: f.width,
+        height: f.height,
+        required: f.required,
+        label: f.label ?? null,
+        options: f.options ?? null,
+      };
+      const old = f.id ? current.get(f.id) : undefined;
+      if (old) {
+        const same = (Object.keys(values) as (keyof typeof values)[]).every(
+          (k) => JSON.stringify(old[k] ?? null) === JSON.stringify(values[k] ?? null),
+        );
+        if (same) continue;
+        await tx
+          .update(schema.documentFields)
+          .set(values)
+          .where(
+            and(
+              eq(schema.documentFields.id, old.id),
+              eq(schema.documentFields.documentId, documentId),
+            ),
+          );
+      } else {
+        await tx
+          .insert(schema.documentFields)
+          .values({ ...values, ...(f.id ? { id: f.id } : {}), workspaceId, documentId });
+      }
+      changed++;
     }
-    await recordAudit(tx, {
-      workspaceId,
-      actorUserId: actor.userId,
-      action: 'document.fields_updated',
-      targetType: 'document',
-      targetId: documentId,
-      metadata: { count: fields.length },
-      ...meta,
-    });
+    if (changed)
+      await recordEditAudit(tx, {
+        workspaceId,
+        actorUserId: actor.userId,
+        action: 'document.fields_updated',
+        targetType: 'document',
+        targetId: documentId,
+        metadata: { count: fields.length },
+        ...meta,
+      });
+    return readSectionVersions(tx, documentId);
   });
 }
 
@@ -551,7 +760,8 @@ export async function saveSettings(
   input: { settings: z.input<typeof documentSettingsSchema>; emailMessage?: string },
   meta: Meta = {},
   now = new Date(),
-) {
+  opts: DraftSaveOptions = {},
+): Promise<SectionVersions> {
   const settings = documentSettingsSchema.parse(input.settings);
   if (settings.expiresAt && new Date(`${settings.expiresAt}T23:59:59Z`) <= now) {
     throw new AppError('invalid', 'The expiration date must be in the future.');
@@ -562,13 +772,14 @@ export async function saveSettings(
     .max(2000, 'Message is too long')
     .optional()
     .parse(input.emailMessage);
-  await withActor(db, actor, async (tx) => {
+  return withActor(db, actor, async (tx) => {
     const { workspaceId } = await beginEdit(tx, documentId);
+    await checkBase(tx, documentId, 'settings', opts.base);
     await tx
       .update(schema.documents)
       .set({ settings, emailMessage: emailMessage || null })
       .where(eq(schema.documents.id, documentId));
-    await recordAudit(tx, {
+    await recordEditAudit(tx, {
       workspaceId,
       actorUserId: actor.userId,
       action: 'document.settings_updated',
@@ -576,6 +787,7 @@ export async function saveSettings(
       targetId: documentId,
       ...meta,
     });
+    return readSectionVersions(tx, documentId);
   });
 }
 

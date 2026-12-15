@@ -1,7 +1,7 @@
 import { loadPreparation } from '@/lib/documents';
 import { PrepareHeader } from '@/components/documents/prepare-header';
 import { SettingsForm } from './settings-form';
-import { saveSettingsAction } from '../../../actions';
+import { saveSettingsDraft } from '../../../actions';
 
 export const metadata = { title: 'Signing settings' };
 
@@ -19,7 +19,11 @@ export default async function SettingsStep({ params }: { params: Promise<{ id: s
       />
       <SettingsForm
         nav={{
-          onSave: saveSettingsAction.bind(null, id),
+          autosave: {
+            storageKey: `st:draft:${id}:settings`,
+            version: data.versions.settings,
+            save: saveSettingsDraft.bind(null, id),
+          },
           backHref: `/app/documents/${id}/prepare/fields`,
           nextHref: `/app/documents/${id}/prepare/review`,
           nextLabel: 'Next: Review',

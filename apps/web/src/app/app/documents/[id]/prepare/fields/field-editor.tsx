@@ -28,6 +28,9 @@ import {
   type SignatureDisplayFormat,
 } from '@st/core/signature-block/layout';
 import type { ActionState } from '@/lib/action-result';
+import type { DraftSaveResult } from '@/lib/draft-save';
+import { useAutosave } from '@/components/documents/use-autosave';
+import { SaveProblem, SaveStatus, RestoreBackup } from '@/components/documents/save-status';
 import { PdfPages } from '@/components/documents/pdf-pages';
 import { Button, buttonClass } from '@/components/ui/button';
 import { Alert } from '@/components/ui/feedback';
@@ -51,8 +54,14 @@ type Field = {
 type Recipient = { id: string; name: string; colorIndex: number; role?: string };
 export type FieldInput = Omit<Field, 'id'>;
 export interface EditorNav {
-  /** Saves the fields (a bound server action). */
-  onSave: (fields: FieldInput[]) => Promise<ActionState>;
+  /** Manual save of all fields (templates). Documents autosave instead, through `autosave`. */
+  onSave?: (fields: FieldInput[]) => Promise<ActionState>;
+  /** Documents: saves each change (with stable field ids), checked against the stored version. */
+  autosave?: {
+    storageKey: string;
+    version: string;
+    save: (fields: (FieldInput & { id: string })[], base: string) => Promise<DraftSaveResult>;
+  };
   fileSrc: string;
   backHref: string;
   nextHref: string;
@@ -155,6 +164,57 @@ export function FieldEditor({
     setDirty(true);
   }, []);
 
+  const clean = (fs: Field[]) =>
+    fs.map(({ options, label, ...rest }) => ({
+      id: rest.id,
+      recipientId: rest.recipientId,
+      type: rest.type,
+      page: rest.page,
+      x: rest.x,
+      y: rest.y,
+      width: rest.width,
+      height: rest.height,
+      required: rest.required,
+      label: label?.trim() || null,
+      options: options ? options.map((o) => o.trim()).filter(Boolean) : null,
+    }));
+  const optionsProblem = (fs: Field[]) => {
+    const bad = fs.find(
+      (f) =>
+        (f.type === 'dropdown' || f.type === 'radio') &&
+        (f.options?.filter((o) => o.trim()).length ?? 0) < 2,
+    );
+    return bad ? `Add at least two options to the ${meta(bad.type).label.toLowerCase()} field.` : null;
+  };
+  const autosaving = Boolean(nav.autosave) && !disabled;
+  const immediate = useRef(false);
+  const [going, setGoing] = useState(false);
+  const auto = useAutosave<Field[]>({
+    enabled: autosaving,
+    storageKey: nav.autosave?.storageKey ?? 'st:none',
+    initialValue: initial,
+    initialVersion: nav.autosave?.version ?? '',
+    delay: 600,
+    validate: optionsProblem,
+    save: async (fs, base) => {
+      const r = await nav.autosave!.save(clean(fs), base);
+      return r.ok ? { ok: true, version: r.versions.fields } : r;
+    },
+  });
+  const { update } = auto;
+  useEffect(() => {
+    // Drags and typing settle for a moment before saving; adding or deleting saves at once.
+    update(fields, { immediate: immediate.current });
+    immediate.current = false;
+  }, [fields, update]);
+  async function next() {
+    setGoing(true);
+    const ok = await auto.flush();
+    // Stay busy until the next step loads, so a second click cannot land on this step again.
+    if (ok) router.push(nav.nextHref);
+    else setGoing(false);
+  }
+
   // Scroll the window while a drag is held near the top or bottom edge, so fields can reach
   // pages that are off screen.
   const pointer = useRef<{ x: number; y: number } | null>(null);
@@ -186,11 +246,11 @@ export function FieldEditor({
   }
 
   useEffect(() => {
-    if (!dirty) return;
+    if (!dirty || autosaving) return;
     const warn = (e: BeforeUnloadEvent) => e.preventDefault();
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
-  }, [dirty]);
+  }, [dirty, autosaving]);
 
   function place(page: number, px: number, py: number, type: FieldType | null = tool) {
     if (disabled || !type) return;
@@ -208,6 +268,7 @@ export function FieldEditor({
       label: null,
       options: type === 'dropdown' || type === 'radio' ? ['Option 1', 'Option 2'] : null,
     };
+    immediate.current = true;
     setFields((fs) => [...fs, f]);
     setSelected(f.id);
     setDirty(true);
@@ -350,45 +411,26 @@ export function FieldEditor({
   }
 
   function remove(id: string) {
+    immediate.current = true;
     setFields((fs) => fs.filter((f) => f.id !== id));
     setSelected(null);
     setDirty(true);
   }
   function duplicate(f: Field) {
     const copy = { ...f, id: uid(), y: round(clamp(f.y + f.height + 0.01, 0, 1 - f.height)) };
+    immediate.current = true;
     setFields((fs) => [...fs, copy]);
     setSelected(copy.id);
     setDirty(true);
   }
 
   function save(next?: string) {
-    for (const f of fields) {
-      if (
-        (f.type === 'dropdown' || f.type === 'radio') &&
-        (f.options?.filter((o) => o.trim()).length ?? 0) < 2
-      ) {
-        setSelected(f.id);
-        return setState({
-          ok: false,
-          message: `Add at least two options to the ${meta(f.type).label.toLowerCase()} field.`,
-        });
-      }
-    }
+    if (!nav.onSave) return;
+    const onSave = nav.onSave;
+    const problem = optionsProblem(fields);
+    if (problem) return setState({ ok: false, message: problem });
     start(async () => {
-      const res = await nav.onSave(
-        fields.map(({ options, label, ...rest }) => ({
-          recipientId: rest.recipientId,
-          type: rest.type,
-          page: rest.page,
-          x: rest.x,
-          y: rest.y,
-          width: rest.width,
-          height: rest.height,
-          required: rest.required,
-          label: label?.trim() || null,
-          options: options ? options.map((o) => o.trim()).filter(Boolean) : null,
-        })),
-      );
+      const res = await onSave(clean(fields).map(({ id: _id, ...rest }) => rest));
       setState(res);
       if (res?.ok) {
         setDirty(false);
@@ -414,6 +456,12 @@ export function FieldEditor({
   return (
     <div className="grid gap-6 lg:grid-cols-[260px_1fr]">
       <aside className="flex flex-col gap-4 lg:sticky lg:top-4 lg:h-fit">
+        {autosaving ? (
+          <div className="flex flex-col gap-2 rounded-2xl border border-border bg-white p-3 shadow-card">
+            <SaveStatus auto={auto} />
+            <RestoreBackup auto={auto} onRestore={setFields} />
+          </div>
+        ) : null}
         <div className="rounded-2xl border border-border bg-white p-4 shadow-card">
           <label className="flex flex-col gap-1 text-sm font-medium text-heading">
             Placing fields for
@@ -710,11 +758,19 @@ export function FieldEditor({
         </div>
         <div className="mt-4 flex flex-col gap-3">
           <FormStatus state={state} />
-          <div className="flex flex-wrap justify-between gap-2">
+          {autosaving ? <SaveProblem auto={auto} /> : null}
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <Link href={nav.backHref} className={buttonClass('ghost')}>
               Back
             </Link>
-            {disabled ? (
+            {autosaving ? (
+              <span className="flex flex-wrap items-center gap-3">
+                <SaveStatus auto={auto} />
+                <Button type="button" onClick={() => void next()} loading={going}>
+                  Save and continue
+                </Button>
+              </span>
+            ) : disabled ? (
               <Link href={nav.nextHref} className={buttonClass('primary')}>
                 {nav.nextLabel}
               </Link>

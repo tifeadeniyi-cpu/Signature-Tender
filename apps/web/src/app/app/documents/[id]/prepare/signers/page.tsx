@@ -21,6 +21,7 @@ export default async function SignersStep({ params }: { params: Promise<{ id: st
       />
       <SignersEditor
         documentId={id}
+        version={data.versions.recipients}
         disabled={!data.canEdit}
         maxSigners={maxSigners}
         roles={RECIPIENT_ROLES}

@@ -6,7 +6,7 @@ import { EmptyState } from '@/components/ui/feedback';
 import { buttonClass } from '@/components/ui/button';
 import { signatureBlockSettings, documentSettingsSchema } from '@st/core';
 import { FieldEditor } from './field-editor';
-import { saveFieldsAction } from '../../../actions';
+import { saveFieldsDraft } from '../../../actions';
 
 export const metadata = { title: 'Place fields' };
 
@@ -38,7 +38,11 @@ export default async function FieldsStep({ params }: { params: Promise<{ id: str
       ) : (
         <FieldEditor
           nav={{
-            onSave: saveFieldsAction.bind(null, id),
+            autosave: {
+              storageKey: `st:draft:${id}:fields`,
+              version: data.versions.fields,
+              save: saveFieldsDraft.bind(null, id),
+            },
             fileSrc: `/api/documents/${id}/file`,
             backHref: `/app/documents/${id}/prepare/signers`,
             nextHref: `/app/documents/${id}/prepare/settings`,

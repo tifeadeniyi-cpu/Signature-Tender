@@ -16,7 +16,10 @@ import {
   finalizeRequest,
   verifyRequestIntegrity,
   getDocument,
+  StaleDraftError,
+  type SectionVersions,
 } from '@st/core';
+import type { DraftSaveResult } from '@/lib/draft-save';
 import { env } from '@/lib/env';
 import { storage } from '@/lib/storage';
 import { sendInvitations } from '@/lib/signing-mail';
@@ -24,7 +27,7 @@ import { dispatchAfterResponse } from '@/lib/notifications';
 import { db } from '@/lib/db';
 import { liveSendingEnabled } from '@/lib/billing';
 import { requireUser, requireWorkspace, requestMeta } from '@/lib/session';
-import { toActionError, type ActionState } from '@/lib/action-result';
+import { toActionError, toFormError, type ActionState } from '@/lib/action-result';
 import { startRequestCheckout } from '@/app/app/billing/actions';
 
 type Recipients = Parameters<typeof saveRecipients>[3];
@@ -47,60 +50,62 @@ async function run(
   return { ok: true, message: okMessage };
 }
 
-export async function saveDetailsAction(
+/**
+ * Autosave actions. Each saves one section of the draft, refuses a save based on an older copy
+ * (another tab), and returns the new section versions. They deliberately do not revalidate the
+ * route: the editor already shows what was saved, and a refresh per keystroke would be wasteful.
+ */
+async function draftSave(fn: (actor: { userId: string }) => Promise<SectionVersions>): Promise<DraftSaveResult> {
+  const user = await requireUser();
+  try {
+    return { ok: true, versions: await fn({ userId: user.id }) };
+  } catch (err) {
+    if (err instanceof StaleDraftError) return { ok: false, stale: true, message: err.message };
+    const r = toFormError(err);
+    return { ok: false, message: r?.message ?? 'Could not save.' };
+  }
+}
+
+export async function saveDetailsDraft(
   documentId: string,
-  _prev: ActionState,
-  fd: FormData,
-): Promise<ActionState> {
+  input: { title: string; documentType: string },
+  base: string,
+): Promise<DraftSaveResult> {
   const meta = await requestMeta();
-  return run(
-    documentId,
-    (actor) =>
-      updateDocumentDetails(
-        db(),
-        actor,
-        documentId,
-        {
-          title: String(fd.get('title') ?? ''),
-          documentType: String(fd.get('documentType') ?? ''),
-        },
-        meta,
-      ),
-    'Document details saved.',
+  return draftSave((actor) =>
+    updateDocumentDetails(db(), actor, documentId, input, meta, { base }),
   );
 }
 
-export async function saveRecipientsAction(
+export async function saveRecipientsDraft(
   documentId: string,
   input: Recipients,
-): Promise<ActionState> {
+  base: string,
+): Promise<DraftSaveResult> {
   const meta = await requestMeta();
   const maxSigners = await getConfigValue(db(), 'limits.max_signers_per_request', 5);
-  return run(
-    documentId,
-    (actor) => saveRecipients(db(), actor, documentId, input, { maxSigners }, meta),
-    'Recipients saved.',
+  return draftSave((actor) =>
+    saveRecipients(db(), actor, documentId, input, { maxSigners }, meta, { base }),
   );
 }
 
-export async function saveFieldsAction(documentId: string, input: Fields): Promise<ActionState> {
+export async function saveFieldsDraft(
+  documentId: string,
+  input: Fields,
+  base: string,
+): Promise<DraftSaveResult> {
   const meta = await requestMeta();
-  return run(
-    documentId,
-    (actor) => saveFields(db(), actor, documentId, input, meta),
-    'Fields saved.',
-  );
+  return draftSave((actor) => saveFields(db(), actor, documentId, input, meta, { base }));
 }
 
-export async function saveSettingsAction(
+export async function saveSettingsDraft(
   documentId: string,
   input: Settings,
-): Promise<ActionState> {
+  base: string,
+): Promise<DraftSaveResult> {
   const meta = await requestMeta();
-  return run(
-    documentId,
-    (actor) => saveSettings(db(), actor, documentId, input, meta),
-    'Settings saved.',
+  return draftSave((actor) =>
+    saveSettings(db(), actor, documentId, input, meta, new Date(), { base }),
   );
 }
 

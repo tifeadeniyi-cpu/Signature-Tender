@@ -3,7 +3,6 @@ import { loadPreparation } from '@/lib/documents';
 import { PrepareHeader } from '@/components/documents/prepare-header';
 import { Card, CardHeader } from '@/components/ui/card';
 import { PdfPages } from '@/components/documents/pdf-pages';
-import { saveDetailsAction } from '../../../actions';
 import { DetailsForm } from './details-form';
 
 export const metadata = { title: 'Document details' };
@@ -25,7 +24,8 @@ export default async function DocumentStep({ params }: { params: Promise<{ id: s
         <Card className="h-fit">
           <CardHeader title="Details" />
           <DetailsForm
-            action={saveDetailsAction.bind(null, id)}
+            documentId={id}
+            version={data.versions.details}
             title={doc.title}
             documentType={doc.documentType ?? ''}
             types={DOCUMENT_TYPES.map((t) => ({ value: t.value, label: t.label }))}
