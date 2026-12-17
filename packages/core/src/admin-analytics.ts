@@ -138,11 +138,13 @@ export async function recordAdminExport(
   actor: ActorContext,
   report: string,
   p: Period,
+  /** Extra facts about the export, such as the filters applied (no customer data). */
+  extra: Record<string, string> = {},
 ) {
   await withActor(db, actor, (tx) =>
     tx.execute(sql`insert into audit_events (workspace_id, actor_user_id, action, target_type, target_id, metadata)
       values (null, ${actor.userId}, 'admin.report_exported', 'report', ${report},
-        ${JSON.stringify({ range: p.range, compare: p.compare, from: p.from.toISOString(), to: p.to.toISOString() })}::jsonb)`),
+        ${JSON.stringify({ ...extra, range: p.range, compare: p.compare, from: p.from.toISOString(), to: p.to.toISOString() })}::jsonb)`),
   );
 }
 

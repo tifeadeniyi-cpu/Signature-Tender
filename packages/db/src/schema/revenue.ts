@@ -9,6 +9,7 @@ import {
   uniqueIndex,
   check,
   jsonb,
+  numeric,
 } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 import { user } from './auth';
@@ -53,6 +54,9 @@ export const paymentCharges = pgTable(
     feeCents: integer('fee_cents'),
     netCents: integer('net_cents'),
     settlementCurrency: text('settlement_currency'),
+    /** Sales & Usage Ledger: the settled amount and Stripe's exchange rate (balance transaction). */
+    settlementAmountCents: integer('settlement_amount_cents'),
+    exchangeRate: numeric('exchange_rate', { precision: 20, scale: 10 }),
     availableOn: timestamp('available_on', { withTimezone: true }),
     livemode: boolean('livemode').notNull().default(false),
     chargedAt: timestamp('charged_at', { withTimezone: true }).notNull(),

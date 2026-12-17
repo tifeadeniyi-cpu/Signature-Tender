@@ -318,6 +318,13 @@
       "breakpoints": true
     },
     {
+      "idx": 45,
+      "version": "7",
+      "when": 1797013351000,
+      "tag": "0045_sales_ledger",
+      "breakpoints": true
+    },
+    {
       "idx": 46,
       "version": "7",
       "when": 1797016000000,

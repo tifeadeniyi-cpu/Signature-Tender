@@ -13,6 +13,7 @@ import {
   clearCardOnFile,
   finishStripeEvent,
   recordCardOnFile,
+  recordPayout,
   sendPaidRequest,
 } from '@st/core';
 import { db } from '@/lib/db';
@@ -35,6 +36,7 @@ import {
   syncChargeRefunds,
   syncDispute,
   syncRefund,
+  payoutFacts,
 } from '@/lib/revenue-sync';
 import { sendCheckoutAlert } from '@/lib/checkout-alert';
 
@@ -249,6 +251,14 @@ async function handle(event: Stripe.Event) {
     case 'charge.dispute.funds_withdrawn':
     case 'charge.dispute.funds_reinstated':
       await syncDispute(event.data.object);
+      return;
+    // Sales & Usage Ledger: payouts to the bank, for reconciliation (never counted as revenue).
+    case 'payout.created':
+    case 'payout.updated':
+    case 'payout.paid':
+    case 'payout.failed':
+    case 'payout.canceled':
+      await recordPayout(db(), payoutFacts(event.data.object));
       return;
     default:
       return;

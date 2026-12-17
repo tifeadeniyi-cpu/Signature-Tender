@@ -96,6 +96,8 @@ export function chargeFacts(
     fee: bt ? bt.fee : null,
     net: bt ? bt.net : null,
     settlementCurrency: bt?.currency ?? null,
+    settlementAmount: bt ? bt.amount : null,
+    exchangeRate: bt?.exchange_rate ?? null,
     availableOn: bt ? date(bt.available_on) : null,
     livemode: c.livemode,
     created: date(c.created) ?? new Date(),
