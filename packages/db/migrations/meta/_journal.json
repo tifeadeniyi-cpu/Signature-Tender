@@ -220,13 +220,6 @@
       "breakpoints": true
     },
     {
-      "idx": 31,
-      "version": "7",
-      "when": 1794713700000,
-      "tag": "0031_command_center",
-      "breakpoints": true
-    },
-    {
       "idx": 32,
       "version": "7",
       "when": 1794709533707,
@@ -238,6 +231,13 @@
       "version": "7",
       "when": 1794709534707,
       "tag": "0033_referrals_rls",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1794713700000,
+      "tag": "0031_command_center",
       "breakpoints": true
     },
     {
@@ -322,6 +322,13 @@
       "version": "7",
       "when": 1797013351000,
       "tag": "0045_sales_ledger",
+      "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "7",
+      "when": 1797016000000,
+      "tag": "0046_credit_upsell_reporting",
       "breakpoints": true
     }
   ]
