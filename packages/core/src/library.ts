@@ -69,7 +69,11 @@ export const libraryQuery = z.object({
   page: z.coerce.number().int().min(1).max(10_000).catch(1),
   /** Documents library (redesign): personal folder, starred only, created by others, stage. */
   folder: z.string().uuid().optional().catch(undefined),
-  starred: z.coerce.boolean().catch(false),
+  // Query strings carry text: only "true"/"1"/"on" mean starred ("false" must not).
+  starred: z
+    .union([z.boolean(), z.string()])
+    .transform((v) => v === true || v === 'true' || v === '1' || v === 'on')
+    .catch(false),
   scope: z.enum(['all', 'shared']).catch('all'),
   stage: z.enum(['any', 'draft', 'awaiting', 'progress', 'completed']).catch('any'),
   pageSize: z.coerce.number().int().min(5).max(100).optional().catch(undefined),

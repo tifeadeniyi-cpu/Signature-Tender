@@ -213,6 +213,9 @@ export default async function DocumentsPage({ searchParams }: { searchParams: Pr
       range: 'any',
       recipient: 'all',
       rcpt: '',
+      starred: false,
+      scope: 'all',
+      stage: 'any',
     };
     for (const [k, v] of Object.entries(merged)) {
       if (v === undefined || v === '' || v === defaults[k]) continue;
