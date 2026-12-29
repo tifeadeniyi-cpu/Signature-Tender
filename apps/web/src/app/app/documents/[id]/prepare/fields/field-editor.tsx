@@ -16,7 +16,6 @@ import {
   Trash2,
   Copy,
   X,
-  TriangleAlert,
 } from 'lucide-react';
 import type { FieldType } from '@st/core';
 import {
@@ -59,17 +58,22 @@ export interface EditorNav {
   nextLabel: string;
 }
 
+/**
+ * Default sizes, as a share of the page. They start small so they fit the tight signature lines
+ * and blanks on ready-made forms (on a Letter page a signature is about 2.1 x 0.55 in and a line
+ * field about 0.24 in tall); senders drag the corner to make a field larger.
+ */
 const PALETTE: { type: FieldType; label: string; Icon: typeof Type; w: number; h: number }[] = [
-  { type: 'signature', label: 'Signature', Icon: Signature, w: 0.32, h: 0.09 },
-  { type: 'initials', label: 'Initials', Icon: Type, w: 0.1, h: 0.05 },
-  { type: 'date_signed', label: 'Date signed', Icon: CalendarDays, w: 0.18, h: 0.035 },
-  { type: 'name', label: 'Name', Icon: UserRound, w: 0.24, h: 0.035 },
-  { type: 'email', label: 'Email', Icon: Mail, w: 0.26, h: 0.035 },
-  { type: 'text', label: 'Text', Icon: TextCursorInput, w: 0.24, h: 0.035 },
-  { type: 'number', label: 'Number', Icon: Hash, w: 0.14, h: 0.035 },
-  { type: 'checkbox', label: 'Checkbox', Icon: SquareCheck, w: 0.03, h: 0.023 },
-  { type: 'dropdown', label: 'Dropdown', Icon: ChevronDown, w: 0.22, h: 0.035 },
-  { type: 'radio', label: 'Radio group', Icon: CircleDot, w: 0.18, h: 0.06 },
+  { type: 'signature', label: 'Signature', Icon: Signature, w: 0.25, h: 0.05 },
+  { type: 'initials', label: 'Initials', Icon: Type, w: 0.08, h: 0.035 },
+  { type: 'date_signed', label: 'Date signed', Icon: CalendarDays, w: 0.14, h: 0.022 },
+  { type: 'name', label: 'Name', Icon: UserRound, w: 0.2, h: 0.022 },
+  { type: 'email', label: 'Email', Icon: Mail, w: 0.22, h: 0.022 },
+  { type: 'text', label: 'Text', Icon: TextCursorInput, w: 0.2, h: 0.022 },
+  { type: 'number', label: 'Number', Icon: Hash, w: 0.1, h: 0.022 },
+  { type: 'checkbox', label: 'Checkbox', Icon: SquareCheck, w: 0.022, h: 0.017 },
+  { type: 'dropdown', label: 'Dropdown', Icon: ChevronDown, w: 0.18, h: 0.022 },
+  { type: 'radio', label: 'Radio group', Icon: CircleDot, w: 0.15, h: 0.045 },
 ];
 const meta = (t: FieldType) => PALETTE.find((p) => p.type === t)!;
 const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
@@ -101,7 +105,7 @@ export function FieldEditor({
   pageCount: number;
   recipients: Recipient[];
   initial: Field[];
-  /** The document's signature block format, so small signature fields can be flagged. */
+  /** The document's signature block format, so the panel can say what a small field shows. */
   signatureBlock?: { format: SignatureDisplayFormat; timeZone: string | null };
 }) {
   const blockFormat = signatureBlock?.format ?? DEFAULT_SIGNATURE_DISPLAY;
@@ -114,6 +118,17 @@ export function FieldEditor({
   const [dirty, setDirty] = useState(false);
   const [state, setState] = useState<ActionState>(null);
   const [pending, start] = useTransition();
+  /** Page sizes in PDF points, reported by the viewer, for the signature block note. */
+  const [pagePoints, setPagePoints] = useState<Record<number, { width: number; height: number }>>(
+    {},
+  );
+  const onPageSize = useCallback((page: number, pts: { width: number; height: number }) => {
+    setPagePoints((all) =>
+      all[page]?.width === pts.width && all[page]?.height === pts.height
+        ? all
+        : { ...all, [page]: pts },
+    );
+  }, []);
   const drag = useRef<{
     id: string;
     mode: 'move' | 'resize';
@@ -404,6 +419,43 @@ export function FieldEditor({
   };
 
   const sel = fields.find((f) => f.id === selected) ?? null;
+  // A small signature field still works: it shows a shorter block and the full signing details
+  // stay in the certificate. Say so calmly in the panel and offer a one-click enlarge.
+  const selPts = sel ? pagePoints[sel.page] : undefined;
+  const blockFor = (f: Field) => {
+    const signer = recipients.find((r) => r.id === f.recipientId);
+    return { name: signer?.name ?? 'Signer', role: roleLabel(signer?.role ?? 'signer') };
+  };
+  const selBlock =
+    sel && sel.type === 'signature' && selPts
+      ? layoutSignatureBlock({
+          width: sel.width * selPts.width,
+          height: sel.height * selPts.height,
+          format: blockFormat,
+          name: blockFor(sel).name,
+          role: blockFor(sel).role,
+          timestamp: { state: 'pending', timeZone: blockZone },
+        })
+      : null;
+  function enlargeToFit(f: Field) {
+    const pts = pagePoints[f.page];
+    if (!pts) return;
+    const b = blockFor(f);
+    const want = recommendedFieldSize({
+      format: blockFormat,
+      name: b.name,
+      role: b.role,
+      timeZone: blockZone,
+    });
+    const width = round(clamp(Math.max(f.width, want.width / pts.width), 0.02, 1));
+    const height = round(clamp(Math.max(f.height, want.height / pts.height), 0.015, 1));
+    change(f.id, {
+      width,
+      height,
+      x: round(clamp(f.x, 0, 1 - width)),
+      y: round(clamp(f.y, 0, 1 - height)),
+    });
+  }
   const missingSignature = recipients.filter(
     (r) =>
       !fields.some(
@@ -527,6 +579,31 @@ export function FieldEditor({
                 />
                 Required
               </label>
+              {selBlock && !selBlock.fits ? (
+                <div
+                  role="note"
+                  aria-label="Signature block size"
+                  className="flex flex-col gap-1.5 rounded-lg bg-primary-surface p-2 text-xs text-slate-text"
+                >
+                  <span>
+                    This box shows the{' '}
+                    {selBlock.format === 'signature' ? 'signature only' : 'signature and name'}. The
+                    full signing details are always in the certificate.
+                  </span>
+                  <span>
+                    For &ldquo;{SIGNATURE_DISPLAY_LABELS[blockFormat]}&rdquo; on the page, make the
+                    field larger.
+                  </span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => enlargeToFit(sel)}
+                  >
+                    Make field larger
+                  </Button>
+                </div>
+              ) : null}
               <div className="flex gap-2">
                 <Button type="button" size="sm" variant="secondary" onClick={() => duplicate(sel)}>
                   <Copy className="size-4" aria-hidden /> Duplicate
@@ -579,45 +656,14 @@ export function FieldEditor({
           <PdfPages
             src={nav.fileSrc}
             onPageClick={(page, x, y) => place(page, x, y)}
-            overlay={(page, size, points) =>
+            onPageSize={onPageSize}
+            overlay={(page, size) =>
               fields
                 .filter((f) => f.page === page)
                 .map((f) => {
                   const c = colorFor(rIndex(f.recipientId));
                   const m = meta(f.type);
                   const active = f.id === selected;
-                  const signer = recipients.find((r) => r.id === f.recipientId);
-                  // Small signature fields get a shorter block; tell the sender and offer to enlarge.
-                  const tooSmall =
-                    f.type === 'signature' &&
-                    !layoutSignatureBlock({
-                      width: f.width * points.width,
-                      height: f.height * points.height,
-                      format: blockFormat,
-                      name: signer?.name ?? 'Signer',
-                      role: roleLabel(signer?.role ?? 'signer'),
-                      timestamp: { state: 'pending', timeZone: blockZone },
-                    }).fits;
-                  const enlarge = () => {
-                    const want = recommendedFieldSize({
-                      format: blockFormat,
-                      name: signer?.name ?? 'Signer',
-                      role: roleLabel(signer?.role ?? 'signer'),
-                      timeZone: blockZone,
-                    });
-                    const width = round(
-                      clamp(Math.max(f.width, want.width / points.width), 0.02, 1),
-                    );
-                    const height = round(
-                      clamp(Math.max(f.height, want.height / points.height), 0.015, 1),
-                    );
-                    change(f.id, {
-                      width,
-                      height,
-                      x: round(clamp(f.x, 0, 1 - width)),
-                      y: round(clamp(f.y, 0, 1 - height)),
-                    });
-                  };
                   return (
                     <div
                       key={f.id}
@@ -648,36 +694,6 @@ export function FieldEditor({
                       <m.Icon className="size-3 shrink-0" aria-hidden />
                       <span className="min-w-0 truncate">{f.label || m.label}</span>
                       {f.required ? <span aria-hidden>*</span> : null}
-                      {tooSmall ? (
-                        <TriangleAlert
-                          className="ml-auto size-3.5 shrink-0 text-warning"
-                          aria-label="Field is too small for the full signature block"
-                        />
-                      ) : null}
-                      {tooSmall && active ? (
-                        <span
-                          role="status"
-                          onPointerDown={(e) => e.stopPropagation()}
-                          className="absolute left-0 top-full z-20 mt-1 flex w-64 flex-col gap-1.5 rounded-lg border border-border bg-white p-2 text-[11px] font-normal text-heading shadow-card"
-                        >
-                          This field is too small for &ldquo;{SIGNATURE_DISPLAY_LABELS[blockFormat]}
-                          &rdquo;. A shorter block will be used and the full signing details stay in
-                          the certificate.
-                          {!disabled ? (
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="secondary"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                enlarge();
-                              }}
-                            >
-                              Enlarge field to fit
-                            </Button>
-                          ) : null}
-                        </span>
-                      ) : null}
                       {active && !disabled ? (
                         <button
                           type="button"

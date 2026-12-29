@@ -15,11 +15,14 @@ export function PdfPages({
   src,
   overlay,
   onPageClick,
+  onPageSize,
   maxWidth = 820,
 }: {
   src: string;
   overlay?: Overlay;
   onPageClick?: (page: number, x: number, y: number) => void;
+  /** Called once a page's size in PDF points is known. */
+  onPageSize?: (page: number, points: PageSize) => void;
   maxWidth?: number;
 }) {
   const wrap = useRef<HTMLDivElement>(null);
@@ -76,6 +79,7 @@ export function PdfPages({
               width={width}
               overlay={overlay}
               onPageClick={onPageClick}
+              onPageSize={onPageSize}
             />
           ))}
         </div>
@@ -90,12 +94,14 @@ function PdfPage({
   width,
   overlay,
   onPageClick,
+  onPageSize,
 }: {
   pdf: PDFDocumentProxy;
   pageNumber: number;
   width: number;
   overlay?: Overlay;
   onPageClick?: (page: number, x: number, y: number) => void;
+  onPageSize?: (page: number, points: PageSize) => void;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState<PageSize | null>(null);
@@ -117,6 +123,7 @@ function PdfPage({
       c.style.height = `${viewport.height}px`;
       setSize({ width: viewport.width, height: viewport.height });
       setPoints({ width: base.width, height: base.height });
+      onPageSize?.(pageNumber, { width: base.width, height: base.height });
       task = page.render({
         canvas: c,
         viewport,
@@ -128,6 +135,8 @@ function PdfPage({
       cancelled = true;
       task?.cancel();
     };
+    // onPageSize is a notification only; re-rendering pages when it changes identity is not wanted.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pdf, pageNumber, width]);
 
   return (
