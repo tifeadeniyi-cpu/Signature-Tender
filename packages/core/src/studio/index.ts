@@ -5,3 +5,4 @@ export * from './geometry';
 export * from './render';
 export * from './settings';
 export * from './variations';
+export * from './templates';

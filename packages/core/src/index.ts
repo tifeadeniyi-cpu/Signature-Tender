@@ -19,6 +19,7 @@ export * from './board';
 export * from './retrieval';
 export * from './team';
 export * from './contacts';
+export * from './contacts-v2';
 export * from './templates';
 export * from './branding';
 export * from './health';
@@ -37,6 +38,7 @@ export * from './signature-seals';
 export * from './connectors/index';
 export * from './referrals';
 export * from './security-prompt';
+export * from './document-tools';
 export * from './currency';
 export * from './price-book';
 export * from './price-book-xlsx';
@@ -45,6 +47,30 @@ export * from './pricing-engine';
 export * from './pricing-engine-db';
 export * from './pricing-admin';
 export * from './countries';
+export * from './document-library';
+export * from './document-details';
+export * from './signing-rewards';
+export * from './draft-source';
+export * from './template-library/content';
+export * from './template-library/service';
+export {
+  generateLibraryPdf,
+  stampValues,
+  formatValue,
+  type VariablePlacement,
+  type GeneratedField,
+} from './template-library/generate';
+export * from './template-library/admin';
+export * from './credits/rates';
+export * from './credits/service';
+export * from './credits/dashboard';
+export * from './credits/admin';
+export * from './credits/pricing';
+export * from './credits/send-pay';
+export { seedBillingDemo } from './credits/demo-seed';
+export * from './self-sign/service';
+export * from './providers';
+export * from './billing-tax';
 export * from './measurement';
 export * from './measurement-store';
 export * from './website-analytics';

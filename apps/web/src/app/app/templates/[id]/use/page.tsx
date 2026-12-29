@@ -4,6 +4,7 @@ import { loadTemplatePage } from '@/lib/templates';
 import { Card, CardHeader } from '@/components/ui/card';
 import { Alert } from '@/components/ui/feedback';
 import { UseTemplateForm } from './use-form';
+import type { VariableView } from '@/components/templates/variable-inputs';
 
 export const metadata = { title: 'Use template' };
 
@@ -40,6 +41,17 @@ export default async function UseTemplatePage({ params }: { params: Promise<{ id
               action: RECIPIENT_ROLES.find((x) => x.value === r.role)?.label ?? r.role,
             }))}
           contacts={contacts.map((c) => ({ name: c.name, email: c.email }))}
+          variables={((v as { variables?: VariableView[] }).variables ?? []).map(
+            ({ key, label, type, required, placeholder, defaultValue, options }) => ({
+              key,
+              label,
+              type,
+              required,
+              placeholder,
+              defaultValue,
+              options,
+            }),
+          )}
         />
       </Card>
     </div>

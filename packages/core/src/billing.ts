@@ -14,6 +14,18 @@ import { getConfigValue } from './config';
 import { reverseReferralForPayment, type ReferralNotice } from './referrals';
 import { activeGlobalVersionId, planTermsFor } from './pricing';
 import { resolveCheckoutPrice } from './pricing-engine-db';
+import {
+  grantPurchasedCredits,
+  grantSubscriptionAllowance,
+  rateForAccount,
+  reversePurchasedCredits,
+  reinstateDisputedCredits,
+  refundableCreditPurchases,
+  insertLedger,
+  CREDIT_REFUND_WINDOW_DAYS,
+} from './credits/service';
+import { creditsForAmount, priceForCredits, quantityProblem } from './credits/rates';
+import { findTool } from './document-tools/catalog';
 import { findPack, loadCreditOffers, requestOptionOf } from './credit-offers';
 
 /**
@@ -375,6 +387,22 @@ export async function selfSignPrice(tx: Tx): Promise<RequestPrice> {
 }
 
 /** A self-signing request is paid for once its own $0.99 payment has been confirmed by Stripe. */
+/** A Document Credits reservation that pays for sending this request (Send for Signature). */
+export async function hasDocCreditSendHold(tx: Tx, requestId: string) {
+  const [h] = await tx
+    .select({ id: schema.documentCreditHolds.id })
+    .from(schema.documentCreditHolds)
+    .where(
+      and(
+        eq(schema.documentCreditHolds.service, 'send-for-signature'),
+        eq(schema.documentCreditHolds.referenceType, 'signing_request'),
+        eq(schema.documentCreditHolds.referenceId, requestId),
+        inArray(schema.documentCreditHolds.status, ['reserved', 'consumed']),
+      ),
+    );
+  return Boolean(h);
+}
+
 export async function hasPaidSelfSign(tx: Tx, requestId: string) {
   const [p] = await tx
     .select({ id: schema.payments.id })
@@ -386,7 +414,20 @@ export async function hasPaidSelfSign(tx: Tx, requestId: string) {
         eq(schema.payments.status, 'paid'),
       ),
     );
-  return Boolean(p);
+  if (p) return true;
+  // Or paid with Document Credits: a reservation (or redemption) for this request.
+  const [h] = await tx
+    .select({ id: schema.documentCreditHolds.id })
+    .from(schema.documentCreditHolds)
+    .where(
+      and(
+        eq(schema.documentCreditHolds.service, 'self-sign'),
+        eq(schema.documentCreditHolds.referenceType, 'signing_request'),
+        eq(schema.documentCreditHolds.referenceId, requestId),
+        inArray(schema.documentCreditHolds.status, ['reserved', 'consumed']),
+      ),
+    );
+  return Boolean(h);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -624,6 +665,36 @@ export const checkoutInput = z.discriminatedUnion('kind', [
     planCode: z.string().min(1).max(64),
     countryCode: shopCountry,
   }),
+  z.object({
+    kind: z.literal('document_credits'),
+    /** A preset: the number of credits. */
+    credits: z.number().int().positive().max(10_000_000).optional(),
+    /**
+     * A custom amount in the account's currency (minor units). The server turns it into whole
+     * credits at the published rate and charges exactly their price; the browser never sets both.
+     */
+    amountMinor: z.number().int().positive().max(1_000_000_000).optional(),
+    countryCode: shopCountry,
+    /** Where to send the buyer back (a document or tool they were working on). */
+    returnPath: z
+      .string()
+      .max(300)
+      .regex(/^\/app\/[^\s]*$/)
+      .refine((v) => !v.startsWith('//'))
+      .nullish(),
+  }),
+  z.object({
+    kind: z.literal('tool_operation'),
+    /** Pay Once: one run of one Document Tools session, priced in Founder Admin. */
+    toolSessionId: uuid,
+    countryCode: shopCountry,
+    returnPath: z
+      .string()
+      .max(300)
+      .regex(/^\/app\/[^\s]*$/)
+      .refine((v) => !v.startsWith('//'))
+      .nullish(),
+  }),
 ]);
 
 interface LocalPrice {
@@ -706,7 +777,9 @@ export async function beginCheckout(
     // Billing managers pay for anything. Anyone may pay $0.99 for a document they sign themselves.
     const ownSelfSign =
       input.kind === 'request' && (await isOwnSelfSign(tx, input.requestId, actor.userId));
-    if (!ownSelfSign) await requireBillingManager(tx, workspaceId);
+    // Pay Once: the person paying for their own tool run (their session; RLS shows only theirs).
+    const ownToolRun = input.kind === 'tool_operation';
+    if (!ownSelfSign && !ownToolRun) await requireBillingManager(tx, workspaceId);
     if (await isComplimentary(tx, workspaceId))
       throw new AppError('conflict', 'This workspace signs for free, so there is nothing to pay.');
     const acct = await accountRow(tx, workspaceId);
@@ -728,7 +801,91 @@ export async function beginCheckout(
     let option: string | null = null;
     let packCode: string | null = null;
 
-    if (input.kind === 'credits') {
+    if (input.kind === 'tool_operation') {
+      const [ts] = await tx
+        .select()
+        .from(schema.documentToolSessions)
+        .where(
+          and(
+            eq(schema.documentToolSessions.id, input.toolSessionId),
+            eq(schema.documentToolSessions.createdBy, actor.userId),
+            eq(schema.documentToolSessions.workspaceId, workspaceId),
+          ),
+        );
+      if (!ts) throw new AppError('not_found', 'Session not found');
+      const slug = String((ts.draft as { slug?: string }).slug ?? ts.tool);
+      const admin = await getConfigValue<{ oneTimeCents?: Record<string, number> }>(
+        tx as unknown as Database,
+        'document_tools.admin',
+        {},
+      );
+      const cents = admin.oneTimeCents?.[slug];
+      if (!cents || !Number.isInteger(cents) || cents < 50)
+        throw new AppError('invalid', 'Pay Once is not offered for this tool.');
+      const [unused] = await tx
+        .select({ id: schema.payments.id })
+        .from(schema.payments)
+        .where(
+          and(
+            eq(schema.payments.toolSessionId, ts.id),
+            eq(schema.payments.status, 'paid'),
+            sql`not exists (select 1 from document_tool_operations o where o.payment_id = ${schema.payments.id} and o.status = 'succeeded')`,
+          ),
+        );
+      if (unused) throw new AppError('conflict', 'This run is already paid for. Run the tool.');
+      const label = findTool(slug)?.name ?? 'Document tool';
+      plan = {
+        name: `Signature Tender: ${label} (one use)`,
+        description: `One use of ${label} for “${ts.title}”.`,
+        amountCents: cents,
+        currency: 'USD',
+      };
+      values = {
+        workspaceId,
+        kind: 'tool_operation',
+        description: `${label} (one use)`,
+        credits: 0,
+        amountCents: cents,
+        currency: 'USD',
+        toolSessionId: ts.id,
+        toolSlug: slug,
+        returnPath: input.returnPath ?? `/app/tools/${slug}?session=${ts.id}`,
+        billingCountry: country,
+        createdBy: actor.userId,
+      };
+    } else if (input.kind === 'document_credits') {
+      // The amount is computed here from the published rate; the browser only sends a preset
+      // quantity or a custom money amount, never a price.
+      const { rate } = await rateForAccount(tx, country);
+      if ((input.credits === undefined) === (input.amountMinor === undefined))
+        throw new AppError('invalid', 'Choose an amount.');
+      const credits = input.credits ?? creditsForAmount(rate, input.amountMinor!);
+      if (input.credits !== undefined && !rate.packages.includes(credits) && !rate.allowCustom)
+        throw new AppError('invalid', 'Choose one of the listed amounts.');
+      const problem = quantityProblem(rate, credits);
+      if (problem) throw new AppError('invalid', problem);
+      const amount = priceForCredits(rate, credits);
+      const n = credits.toLocaleString('en-US');
+      plan = {
+        name: `Signature Tender: ${n} Document Credits`,
+        description: `${n} Document Credits for eligible document signing and document tools. Credits are not cash and cannot be withdrawn.`,
+        amountCents: amount,
+        currency: rate.currency,
+      };
+      values = {
+        workspaceId,
+        kind: 'document_credits',
+        description: `${n} Document Credits`,
+        credits: 0,
+        documentCredits: credits,
+        amountCents: amount,
+        currency: rate.currency,
+        creditRateVersionId: rate.id,
+        returnPath: input.returnPath ?? null,
+        billingCountry: country,
+        createdBy: actor.userId,
+      };
+    } else if (input.kind === 'credits') {
       const [price] = await tx
         .select()
         .from(schema.prices)
@@ -926,7 +1083,8 @@ export async function beginCheckout(
       planCode: values.planCode ?? null,
       requestId: values.requestId ?? null,
       documentId,
-      canLinkCustomer: !ownSelfSign || (await permitted(tx, workspaceId, 'billing.manage')),
+      canLinkCustomer:
+        (!ownSelfSign && !ownToolRun) || (await permitted(tx, workspaceId, 'billing.manage')),
     };
   });
 }
@@ -1268,6 +1426,10 @@ export async function applyCheckoutCompleted(
       paymentId: p.id,
       note: p.description,
     });
+    if (p.kind === 'document_credits') {
+      await grantPurchasedCredits(tx, p);
+      return { action: 'granted', workspaceId: p.workspaceId, credits: p.documentCredits };
+    }
     if (p.kind === 'request' && p.requestId && p.dispatchAs)
       return {
         action: 'dispatch',
@@ -1565,6 +1727,18 @@ export async function applyInvoice(db: Database, f: InvoiceFacts) {
       });
     }
 
+    // Document Credits included with the plan (founder-approved allowances only; none by default).
+    if (plan)
+      await grantSubscriptionAllowance(tx, {
+        workspaceId,
+        invoiceId: f.invoiceId,
+        planCode: plan.code,
+        planName: plan.name,
+        billingReason: f.billingReason,
+        periodStart: f.periodStart,
+        periodEnd: f.periodEnd,
+      });
+
     // Allowance comes from the subscriber's saved terms, not the plan's current public price.
     const terms = plan ? await planTermsFor(tx, acct, plan.code) : null;
     const included = terms?.includedRequests ?? null;
@@ -1649,6 +1823,20 @@ export async function applyReversal(
       status === 'refunded' || status === 'disputed'
         ? await reverseReferralForPayment(tx, p.id, f.kind)
         : [];
+    if (p.kind === 'document_credits') {
+      const doc = p.documentCredits;
+      const full = f.kind === 'dispute' || refunded >= p.amountCents;
+      const docTarget = full ? doc : Math.floor((doc * refunded) / Math.max(1, p.amountCents));
+      const r = await reversePurchasedCredits(
+        tx,
+        p,
+        docTarget,
+        `docreversal:${p.id}:${f.kind}:${f.kind === 'refund' ? refunded : (f.disputeId ?? '')}`,
+        f.kind === 'refund' ? 'Refunded credit purchase' : 'Disputed credit purchase',
+        f.kind === 'dispute' ? { id: f.disputeId ?? 'dispute' } : undefined,
+      );
+      return { reversed: r.reversed, found: true, referralNotices };
+    }
     if (!p.credits) return { reversed: 0, found: true, referralNotices };
     await lockCredits(tx, p.workspaceId);
     const [{ done } = { done: 0 }] = await tx
@@ -1669,6 +1857,125 @@ export async function applyReversal(
       note: f.kind === 'refund' ? 'Refunded purchase' : 'Disputed payment',
     });
     return { reversed: n, found: true, referralNotices };
+  });
+}
+
+/**
+ * A dispute was closed. Won: the payment counts again and every Document Credit the dispute took
+ * back is restored. Lost: nothing changes (the reversal already stands).
+ */
+export async function applyDisputeClosed(
+  db: Database,
+  f: { paymentIntentId: string; disputeId: string; status: string },
+) {
+  if (f.status !== 'won') return { restored: 0, found: true };
+  return withBillingSystem(db, async (tx) => {
+    const [p] = await tx
+      .select()
+      .from(schema.payments)
+      .where(eq(schema.payments.stripePaymentIntentId, f.paymentIntentId))
+      .for('update');
+    if (!p) return { restored: 0, found: false };
+    if (p.status === 'disputed')
+      await tx
+        .update(schema.payments)
+        .set({ status: 'paid', updatedAt: new Date() })
+        .where(eq(schema.payments.id, p.id));
+    if (p.kind !== 'document_credits') return { restored: 0, found: true };
+    return { restored: await reinstateDisputedCredits(tx, p, f.disputeId), found: true };
+  });
+}
+
+/** The account's credit purchases that can still be refunded (billing managers only). */
+export async function listRefundableCreditPurchases(
+  db: Database,
+  actor: ActorContext,
+  workspaceId: string,
+) {
+  const ok = await withActor(db, actor, (tx) => permitted(tx, workspaceId, 'billing.manage'));
+  if (!ok) throw new AppError('forbidden', 'Only billing managers can request refunds.');
+  return withBillingSystem(db, (tx) => refundableCreditPurchases(tx, workspaceId));
+}
+
+/**
+ * Starts a self-service refund of a purchase's unused credits. The credits are taken off the
+ * balance first, so they cannot be spent while Stripe processes the refund; the caller then asks
+ * Stripe for exactly `amountMinor`. If Stripe refuses, `cancelCreditRefund` gives them back.
+ */
+export async function beginCreditRefund(
+  db: Database,
+  actor: ActorContext,
+  workspaceId: string,
+  paymentId: string,
+) {
+  const ok = await withActor(db, actor, (tx) => permitted(tx, workspaceId, 'billing.manage'));
+  if (!ok) throw new AppError('forbidden', 'Only billing managers can request refunds.');
+  return withBillingSystem(db, async (tx) => {
+    const [p] = await tx
+      .select()
+      .from(schema.payments)
+      .where(and(eq(schema.payments.id, paymentId), eq(schema.payments.workspaceId, workspaceId)))
+      .for('update');
+    if (!p || p.kind !== 'document_credits')
+      throw new AppError('not_found', 'That purchase was not found.');
+    const r = (await refundableCreditPurchases(tx, workspaceId)).find((x) => x.paymentId === p.id);
+    if (!r)
+      throw new AppError(
+        'conflict',
+        `Refunds are available for ${CREDIT_REFUND_WINDOW_DAYS} days after a credit purchase.`,
+      );
+    if (r.refundableCredits <= 0 || r.refundableMinor <= 0)
+      throw new AppError(
+        'conflict',
+        'All credits from this purchase have been used, so there is nothing to refund.',
+      );
+    const refundedAfter = p.amountRefundedCents + r.refundableMinor;
+    const key = `docreversal:${p.id}:refund:${refundedAfter}`;
+    const [{ done } = { done: 0 }] = (await tx.execute(sql`
+      select coalesce(-sum(delta), 0)::int as done from document_credit_ledger
+      where payment_id = ${p.id}::uuid
+        and entry_type in ('refund_adjustment', 'dispute_adjustment', 'refund_cancelled')`)) as unknown as {
+      done: number;
+    }[];
+    const out = await reversePurchasedCredits(
+      tx,
+      p,
+      done + r.refundableCredits,
+      key,
+      'Refund requested: unused credits',
+    );
+    return {
+      paymentId: p.id,
+      paymentIntentId: p.stripePaymentIntentId!,
+      credits: out.reversed,
+      amountMinor: r.refundableMinor,
+      currency: p.currency,
+      key,
+    };
+  });
+}
+
+/** Stripe refused a refund started by `beginCreditRefund`: the credits go back. Idempotent. */
+export async function cancelCreditRefund(
+  db: Database,
+  r: { paymentId: string; key: string; workspaceId: string; credits: number },
+) {
+  return withBillingSystem(db, async (tx) => {
+    const [row] = (await tx.execute(sql`
+      select coalesce(-sum(delta), 0)::int as n from document_credit_ledger
+      where idempotency_key = ${r.key}`)) as unknown as { n: number }[];
+    const n = Math.min(r.credits, row?.n ?? 0);
+    if (n <= 0) return 0;
+    await insertLedger(tx, {
+      workspaceId: r.workspaceId,
+      pool: 'purchased',
+      delta: n,
+      entryType: 'refund_cancelled',
+      key: `${r.key}:cancelled`,
+      paymentId: r.paymentId,
+      note: 'Refund could not be completed: credits returned',
+    });
+    return n;
   });
 }
 
@@ -1730,6 +2037,24 @@ export async function getCheckoutStatus(db: Database, actor: ActorContext, sessi
       documentId = r?.documentId ?? null;
       requestStatus = r?.status ?? null;
     }
+    let documentCredits: { purchased: number; before: number; after: number } | null = null;
+    if (p.kind === 'document_credits') {
+      // Balance just before and after this purchase was added, from the ledger order.
+      const [r] = (await tx.execute(sql`
+        with me as (select seq from document_credit_ledger where payment_id = ${p.id}::uuid and entry_type = 'purchase' limit 1)
+        select (select seq from me) as seq,
+          coalesce((select sum(delta) from document_credit_ledger l where l.workspace_id = ${p.workspaceId}::uuid
+            and l.seq <= (select seq from me)), 0)::int as after`)) as unknown as {
+        seq: number | null;
+        after: number;
+      }[];
+      if (r?.seq)
+        documentCredits = {
+          purchased: p.documentCredits,
+          before: r.after - p.documentCredits,
+          after: r.after,
+        };
+    }
     // "Purchase successful": what was bought, what the current request used, what is left.
     const option = requestOptionOf(p);
     const [hold] = p.requestId
@@ -1755,6 +2080,10 @@ export async function getCheckoutStatus(db: Database, actor: ActorContext, sessi
       kind: p.kind,
       status: p.status,
       description: p.description,
+      documentCredits,
+      purchasedCredits: p.documentCredits,
+      returnPath: p.returnPath,
+      toolSessionId: p.toolSessionId,
       credits: p.credits,
       amountCents: p.amountCents,
       currency: p.currency,

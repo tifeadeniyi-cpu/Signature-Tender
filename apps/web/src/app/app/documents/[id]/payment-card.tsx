@@ -7,7 +7,7 @@ import { Card } from '@/components/ui/card';
 import { Button, buttonClass } from '@/components/ui/button';
 import { Alert } from '@/components/ui/feedback';
 import { payForRequestAction } from '@/app/app/billing/actions';
-import { sendWithCreditAction } from '../actions';
+import { sendWithCreditAction, sendWithDocumentCreditsAction } from '../actions';
 import { RequestPaymentChoice } from '@/components/billing/request-payment-choice';
 import type { OffersView } from '@/components/billing/money';
 
@@ -23,12 +23,15 @@ export function PaymentCard({
   liveOn,
   cancelled,
   selfSign = false,
+  docCredits = null,
   offers = null,
   signers = 1,
   purchased = 0,
   allowance = 0,
   subscribed = false,
 }: {
+  /** Pay with Document Credits instead (when no signing credit is left). */
+  docCredits?: { credits: number; explanation: string; available: number } | null;
   /** Prices for the "Ready to Send Your Document?" choice; null hides it. */
   offers?: OffersView | null;
   signers?: number;
@@ -53,6 +56,13 @@ export function PaymentCard({
     null,
   );
   const [payState, pay, paying] = useActionState(payForRequestAction.bind(null, requestId), null);
+  const [docState, sendDoc, sendingDoc] = useActionState(
+    sendWithDocumentCreditsAction.bind(null, documentId, requestId),
+    null,
+  );
+  useEffect(() => {
+    if (docState?.ok) router.refresh();
+  }, [docState, router]);
 
   // While Stripe confirms, check back every few seconds for up to two minutes.
   useEffect(() => {
@@ -128,6 +138,21 @@ export function PaymentCard({
               disabled={!liveOn}
             />
           ) : null}
+          {docCredits && available === 0 && !selfSign ? (
+            <form action={sendDoc}>
+              <Button
+                type="submit"
+                variant="gold"
+                loading={sendingDoc}
+                disabled={!liveOn || docCredits.available < docCredits.credits}
+              >
+                Use {docCredits.credits} Document Credits and send
+              </Button>
+              <p className="mt-1 text-xs">
+                {docCredits.explanation} · {docCredits.available} available
+              </p>
+            </form>
+          ) : null}
           <div className={choose ? 'hidden' : 'flex flex-wrap gap-2'}>
             {available > 0 && !selfSign ? (
               <form action={sendCredit}>
@@ -174,6 +199,8 @@ export function PaymentCard({
           ) : null}
           {creditState?.ok ? <Alert tone="success">{creditState.message}</Alert> : null}
           {payState && !payState.ok ? <Alert tone="error">{payState.message}</Alert> : null}
+          {docState && !docState.ok ? <Alert tone="error">{docState.message}</Alert> : null}
+          {docState?.ok ? <Alert tone="success">{docState.message}</Alert> : null}
         </div>
       </div>
     </Card>

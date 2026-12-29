@@ -33,7 +33,7 @@ export function PublicHeader({
         />
         <path
           d="M0 30 C 300 12 560 14 800 26 C 1040 38 1260 36 1440 24 L1440 40 L0 40 Z"
-          fill="#fff9f2"
+          fill="#ffffff"
         />
         <path
           d="M0 30 C 300 12 560 14 800 26 C 1040 38 1260 36 1440 24"

@@ -5,6 +5,8 @@ import {
   listContacts,
   listTemplates,
   searchLibrary,
+  searchTools,
+  toolAvailable,
   type DocumentStatus,
   type RequestStatus,
 } from '@st/core';
@@ -18,6 +20,8 @@ import { requireWorkspace } from '@/lib/session';
 import { db } from '@/lib/db';
 import { studioSettings } from '@/lib/studio';
 import { libraryItems } from '@/lib/studio-library';
+import { toolFlags } from '@/lib/document-tools';
+import { Wrench } from 'lucide-react';
 
 export const dynamic = 'force-dynamic';
 export const metadata = { title: 'Search' };
@@ -59,7 +63,18 @@ export default async function SearchPage({
       ])
     : [null, null, null, null];
 
+  // Document Tools, when switched on: open tools first, then coming-soon ones (not links).
+  const flags =
+    q && hasPermission(p, 'documents.create') ? await toolFlags().catch(() => null) : null;
+  const tools = flags?.document_tools_enabled
+    ? searchTools(q)
+        .map((t) => ({ ...t, available: toolAvailable(t, flags) }))
+        .sort((a, b) => Number(b.available) - Number(a.available))
+        .slice(0, LIMIT)
+    : [];
+
   const total =
+    tools.length +
     (docs?.rows.length ?? 0) +
     (contacts?.rows.length ?? 0) +
     (templates?.rows.length ?? 0) +
@@ -82,6 +97,28 @@ export default async function SearchPage({
         <EmptyState icon={<Search className="size-5" />} title="No matches">
           Nothing you can access matches “{q}”. Try a shorter word or check the spelling.
         </EmptyState>
+      ) : null}
+
+      {tools.length ? (
+        <Section icon={<Wrench />} title="Document Tools" more="/app/tools">
+          <ul className="divide-y divide-border">
+            {tools.map((t) => (
+              <li key={t.slug} className="py-2.5">
+                {t.available ? (
+                  <Link
+                    href={t.href ?? `/app/tools/${t.slug}`}
+                    className="font-semibold text-heading hover:underline"
+                  >
+                    {t.name}
+                  </Link>
+                ) : (
+                  <span className="font-semibold text-heading">{t.name} · Coming soon</span>
+                )}
+                <p className="text-xs">{t.description}</p>
+              </li>
+            ))}
+          </ul>
+        </Section>
       ) : null}
 
       {docs && docs.rows.length ? (

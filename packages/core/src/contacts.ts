@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, isNotNull, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { schema, withActor, type Database, type ActorContext, type Tx } from '@st/db';
 import { AppError } from './errors';
@@ -22,15 +22,66 @@ const opt = (max: number) =>
 
 export const CONTACT_TYPES = [
   'person',
+  'client',
+  'vendor',
+  'partner',
+  'contractor',
+  'legal',
+  'employee',
+  'personal',
   'company',
   'artist',
   'venue',
   'agent',
-  'vendor',
   'other',
 ] as const;
 
+/** Optional v2 field: left out means "keep what is stored"; an empty string clears it. */
+const keep = (max: number) =>
+  z
+    .string()
+    .trim()
+    .max(max)
+    .optional()
+    .transform((v) => (v === undefined ? undefined : v || null));
+const keepList = (item: z.ZodString, max: number) =>
+  z
+    .union([z.array(z.string()), z.string()])
+    .optional()
+    .transform((v) =>
+      v === undefined
+        ? undefined
+        : [
+            ...new Set(
+              (Array.isArray(v) ? v : v.split(/[,\n]/))
+                .map((t) => t.trim().toLowerCase())
+                .filter((t) => item.safeParse(t).success),
+            ),
+          ].slice(0, max),
+    );
+
+export const CONTACT_SOURCES = [
+  'manual',
+  'signing_recipient',
+  'document_share',
+  'template_usage',
+  'organization_representative',
+  'csv_import',
+  'staging_demo',
+] as const;
+
 export const contactSchema = z.object({
+  firstName: keep(60),
+  lastName: keep(60),
+  department: keep(120),
+  address: keep(300),
+  website: keep(200),
+  preferredLanguage: keep(40),
+  timezone: keep(60),
+  preferredMethod: keep(20),
+  extraEmails: keepList(z.string().email(), 10),
+  extraPhones: keepList(z.string().min(3).max(40), 10),
+  source: z.enum(CONTACT_SOURCES).optional(),
   name: z.string().trim().min(1, 'Name is required').max(120),
   email: z.string().trim().toLowerCase().email('Enter a valid email'),
   phone: opt(40),
@@ -127,6 +178,24 @@ export async function listContacts(
   });
 }
 
+/** Appends one entry to a contact's activity log (visible to whoever can see the contact). */
+export async function logContactActivity(
+  tx: Tx,
+  contactId: string,
+  actorUserId: string | null,
+  event: string,
+  related?: { type: string; id: string; detail?: string | null },
+) {
+  await tx.insert(schema.contactActivity).values({
+    contactId,
+    actorUserId,
+    event,
+    relatedType: related?.type ?? null,
+    relatedId: related?.id ?? null,
+    detail: related?.detail ?? null,
+  });
+}
+
 async function findDuplicate(
   tx: Tx,
   workspaceId: string,
@@ -177,8 +246,15 @@ export async function createContact(
       );
     const [c] = await tx
       .insert(schema.contacts)
-      .values({ ...input, workspaceId, ownerUserId: actor.userId })
+      .values({
+        ...input,
+        source: input.source ?? 'manual',
+        workspaceId,
+        ownerUserId: actor.userId,
+        createdBy: actor.userId,
+      })
       .returning();
+    await logContactActivity(tx, c!.id, actor.userId, 'contact_created');
     await recordAudit(tx, {
       workspaceId,
       actorUserId: actor.userId,
@@ -230,11 +306,12 @@ export async function updateContact(
       throw new AppError('conflict', `${dup.name} already uses this email. Merge them instead.`);
     const res = await tx
       .update(schema.contacts)
-      .set({ ...input, updatedAt: new Date() })
+      .set({ ...input, source: undefined, updatedBy: actor.userId, updatedAt: new Date() })
       .where(eq(schema.contacts.id, contactId))
       .returning();
     if (!res.length)
       throw new AppError('forbidden', 'Your role does not allow editing this contact.');
+    await logContactActivity(tx, contactId, actor.userId, 'contact_updated');
     await recordAudit(tx, {
       workspaceId: c.workspaceId,
       actorUserId: actor.userId,
@@ -322,6 +399,33 @@ export async function mergeContacts(
       [keep.lastUsedAt, other.lastUsedAt]
         .filter(Boolean)
         .sort((a, b) => b!.getTime() - a!.getTime())[0] ?? null;
+    // Move every relationship to the surviving contact first. Recipient rows keep the name and
+    // email they were sent with; only their contact link changes.
+    for (const t of ['document_recipients', 'request_recipients']) {
+      await tx.execute(
+        sql`update ${sql.identifier(t)} set contact_id = ${keepId}::uuid where contact_id = ${otherId}::uuid`,
+      );
+    }
+    await tx.execute(sql`insert into contact_group_members (group_id, contact_id)
+      select group_id, ${keepId}::uuid from contact_group_members where contact_id = ${otherId}::uuid
+      on conflict do nothing`);
+    await tx.execute(sql`insert into contact_organization_links (contact_id, organization_id, role, is_primary)
+      select ${keepId}::uuid, organization_id, role, false from contact_organization_links
+      where contact_id = ${otherId}::uuid on conflict do nothing`);
+    await tx.execute(sql`insert into contact_favorites (user_id, contact_id)
+      select user_id, ${keepId}::uuid from contact_favorites where contact_id = ${otherId}::uuid
+      on conflict do nothing`);
+    await tx.execute(
+      sql`update contact_notes set contact_id = ${keepId}::uuid where contact_id = ${otherId}::uuid`,
+    );
+    await tx.execute(
+      sql`update contact_activity set contact_id = ${keepId}::uuid where contact_id = ${otherId}::uuid`,
+    );
+    const extraEmails = [
+      ...new Set([...keep.extraEmails, other.email.toLowerCase(), ...other.extraEmails]),
+    ]
+      .filter((e) => e !== keep.email.toLowerCase())
+      .slice(0, 10);
     const del = await tx
       .delete(schema.contacts)
       .where(eq(schema.contacts.id, otherId))
@@ -336,6 +440,16 @@ export async function mergeContacts(
         jobTitle: keep.jobTitle ?? other.jobTitle,
         notes: notes ? notes.slice(0, 2000) : null,
         tags: [...new Set([...keep.tags, ...other.tags])].slice(0, 20),
+        extraEmails,
+        extraPhones: [
+          ...new Set([
+            ...keep.extraPhones,
+            ...(other.phone ? [other.phone] : []),
+            ...other.extraPhones,
+          ]),
+        ]
+          .filter((p) => p !== (keep.phone ?? other.phone))
+          .slice(0, 10),
         lastUsedAt: lastUsed,
         updatedAt: new Date(),
       })
@@ -349,6 +463,11 @@ export async function mergeContacts(
       targetId: keepId,
       metadata: { mergedFrom: otherId, mergedEmail: other.email },
       ...meta,
+    });
+    await logContactActivity(tx, keepId, actor.userId, 'contact_merged', {
+      type: 'contact',
+      id: otherId,
+      detail: `${other.name} <${other.email}>`,
     });
     return merged!;
   });
@@ -553,13 +672,22 @@ export async function exportContactsCsv(
   actor: ActorContext,
   workspaceId: string,
   meta: Meta = {},
+  /** Export only these contacts (selected rows, a group, or the current filter). */
+  onlyIds?: string[],
 ) {
   if (!uuid.safeParse(workspaceId).success) throw new AppError('not_found', 'Workspace not found');
+  const ids = onlyIds?.filter((i) => uuid.safeParse(i).success);
   return withActor(db, actor, async (tx) => {
     const rows = await tx
       .select()
       .from(schema.contacts)
-      .where(and(eq(schema.contacts.workspaceId, workspaceId), isNull(schema.contacts.archivedAt)))
+      .where(
+        and(
+          eq(schema.contacts.workspaceId, workspaceId),
+          isNull(schema.contacts.archivedAt),
+          ids ? (ids.length ? inArray(schema.contacts.id, ids) : sql`false`) : sql`true`,
+        ),
+      )
       .orderBy(asc(schema.contacts.name));
     await recordAudit(tx, {
       workspaceId,

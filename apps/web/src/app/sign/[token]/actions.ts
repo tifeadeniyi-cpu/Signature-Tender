@@ -12,6 +12,7 @@ import {
   completeSigning,
   finalizeRequest,
   declineSigning,
+  markSignerAccount,
   AppError,
 } from '@st/core';
 import { ZodError } from 'zod';
@@ -29,6 +30,7 @@ import {
   sendSenderNotice,
   type RequestContext,
 } from '@/lib/signing-mail';
+import { documentCreditsOn } from '@/lib/billing';
 
 export type SignResult = { ok: boolean; message?: string } | null;
 
@@ -67,6 +69,11 @@ async function context(token: string): Promise<RequestContext> {
 }
 
 export async function startAction(token: string): Promise<SignResult> {
+  try {
+    await requiredAccount(token);
+  } catch (err) {
+    return fail(err);
+  }
   kickWebhooks();
   try {
     const res = await startSigning(db(), token, await requestMeta());
@@ -217,6 +224,22 @@ export async function saveProgressAction(
   }
 }
 
+/**
+ * When the sender requires signing in: the signed-in account must be verified and use this
+ * recipient's address. Returns that account's id (or null when sign-in is not required).
+ */
+async function requiredAccount(token: string): Promise<string | null> {
+  const v = await getSignerView(db(), token, undefined);
+  if (!v.requireAccountSignIn) return null;
+  const s = await getSession();
+  if (!s?.user.emailVerified || s.user.email.toLowerCase() !== v.recipient.email.toLowerCase())
+    throw new AppError(
+      'forbidden',
+      `Sign in to Signature Tender as ${v.recipient.email} to sign this document.`,
+    );
+  return s.user.id;
+}
+
 export async function completeAction(
   token: string,
   input: Parameters<typeof completeSigning>[4],
@@ -225,8 +248,12 @@ export async function completeAction(
   const meta = await requestMeta();
   let ctx: RequestContext;
   let result: Awaited<ReturnType<typeof completeSigning>>;
+  let account: string | null = null;
   try {
     ctx = await context(token);
+    account = await requiredAccount(token);
+    // Record which verified account is signing (the database re-checks the address).
+    if (account) await markSignerAccount(db(), token, account);
     result = await completeSigning(db(), storage(), token, await readSession(token), input, meta);
   } catch (err) {
     // A repeated submission (double click, retry after a lost response) is not an error if the
@@ -248,6 +275,7 @@ export async function completeAction(
       // transaction; they are sent after this response so signing never waits on email.
       await finalizeRequest(db(), storage(), { token }, result.requestId, {
         appUrl: env().BETTER_AUTH_URL,
+        rewards: await documentCreditsOn(),
       });
       dispatchAfterResponse(result.requestId);
     }

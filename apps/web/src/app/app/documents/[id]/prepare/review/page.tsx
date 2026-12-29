@@ -11,7 +11,11 @@ import {
   formatMoney,
   DOCUMENT_TYPES,
   RECIPIENT_ROLES,
+  getEffectiveSigningRewardPolicy,
 } from '@st/core';
+import { Gift } from 'lucide-react';
+import { appV2Enabled } from '@/lib/app-v2';
+import { rewardFor } from '@/components/documents/reward-preview';
 import { db } from '@/lib/db';
 import { env } from '@/lib/env';
 import { liveSendingEnabled } from '@/lib/billing';
@@ -64,6 +68,12 @@ export default async function ReviewStep({ params }: { params: Promise<{ id: str
             ? `Uses 1 credit. Your workspace has ${quote.balances.available} available.`
             : `You have no credits. After you press send you can pay ${formatMoney(quote.price.amountCents, quote.price.currency)} for this request${quote.canBuy ? ', or buy credits in the same checkout and save on future requests' : ' (a workspace owner or admin must pay)'}. Nothing is emailed until payment is confirmed.`
         : null;
+
+  const popup = await appV2Enabled();
+  const reward =
+    popup && s.requireAccountSignIn && !selfSign
+      ? rewardFor(await getEffectiveSigningRewardPolicy(db()), recipients, data.user.email)
+      : null;
 
   const edit = (step: string) => (
     <Link
@@ -152,10 +162,28 @@ export default async function ReviewStep({ params }: { params: Promise<{ id: str
                   {s.allowDownload ? 'Download allowed' : 'No download'},{' '}
                   {s.allowPrint ? 'print allowed' : 'no print'}
                 </dd>
-                <dt>Emailed code</dt>
+                <dt>{popup ? 'Two-step verification' : 'Emailed code'}</dt>
                 <dd className="text-heading">
                   {s.requireSignerAuth ? 'Required' : 'Not required'}
                 </dd>
+                {popup ? (
+                  <>
+                    <dt>Recipient sign-in</dt>
+                    <dd className="text-heading">
+                      {s.requireAccountSignIn ? 'Required' : 'Not required'}
+                    </dd>
+                    <dt>Email subject</dt>
+                    <dd className="text-heading">
+                      {s.emailSubject || `Please sign: ${doc.title}`}
+                    </dd>
+                    <dt>When completed</dt>
+                    <dd className="text-heading">
+                      {s.completionDelivery === 'sender_only'
+                        ? 'Signed copy emailed to you only'
+                        : 'Signed copy emailed to everyone'}
+                    </dd>
+                  </>
+                ) : null}
               </dl>
               {doc.emailMessage ? (
                 <p className="mt-3 whitespace-pre-wrap rounded-lg bg-ivory p-3 text-sm">
@@ -192,6 +220,21 @@ export default async function ReviewStep({ params }: { params: Promise<{ id: str
                 <span className="block text-xs">Test requests in this environment are free.</span>
               ) : null}
             </p>
+            {reward?.enabled && reward.eligible > 0 ? (
+              <p
+                className="mt-3 flex items-start gap-2 rounded-xl border border-gold bg-soft-gold/40 p-3 text-xs"
+                data-testid="review-reward"
+              >
+                <Gift className="mt-0.5 size-4 shrink-0 text-gold" aria-hidden />
+                <span>
+                  Sign-in reward: you could earn{' '}
+                  <strong className="text-heading">{reward.requester} Document Credits</strong> and
+                  each of the {reward.eligible} eligible recipient{reward.eligible === 1 ? '' : 's'}{' '}
+                  could earn {reward.perRecipient}, once they sign in and the request is completed.
+                  Test requests do not earn credits.
+                </span>
+              </p>
+            ) : null}
             <ReviewActions
               selfSign={selfSign}
               documentId={id}

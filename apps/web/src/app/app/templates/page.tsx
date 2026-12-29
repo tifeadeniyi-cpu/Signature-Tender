@@ -1,6 +1,8 @@
 import Link from 'next/link';
 import { Layers, Plus, Search } from 'lucide-react';
-import { listTemplates, hasPermission, DOCUMENT_TYPES } from '@st/core';
+import { listTemplates, hasPermission, DOCUMENT_TYPES, browseTemplates } from '@st/core';
+import { appV2Enabled } from '@/lib/app-v2';
+import { TemplatesBrowser } from '@/components/templates/templates-browser';
 import { db } from '@/lib/db';
 import { requireWorkspace } from '@/lib/session';
 import { PageHeader } from '@/components/ui/page-header';
@@ -36,6 +38,44 @@ export default async function TemplatesPage({ searchParams }: { searchParams: Pr
         <Alert tone="info">Your role does not include templates.</Alert>
       </div>
     );
+  if (await appV2Enabled()) {
+    const all = (v: string | string[] | undefined) => (Array.isArray(v) ? v : v ? [v] : []);
+    const data = await browseTemplates(db(), { userId: user.id }, membership.workspace.id, {
+      source: one(sp.source) as 'browse',
+      tab: one(sp.tab) as 'all',
+      category: one(sp.category),
+      subcategory: one(sp.subcategory),
+      q: one(sp.q),
+      origin: all(sp.origin) as 'library'[],
+      signers: all(sp.signers) as 'one'[],
+      availability: all(sp.availability) as 'available'[],
+      updated: one(sp.updated) as '',
+      sort: one(sp.sort) as 'most_used',
+      page: Number(one(sp.page) || 1),
+    });
+    const sel = one(sp.sel);
+    return (
+      <div className="flex flex-col gap-5">
+        <div>
+          <h1 className="font-display text-3xl text-heading">Templates</h1>
+          <p className="mt-1 text-sm text-slate-text">
+            Use professionally designed templates to create, send, and sign documents faster.
+          </p>
+        </div>
+        <TemplatesBrowser
+          data={data}
+          selectedKey={
+            sel && (data.items.some((i) => i.key === sel) || sel.startsWith('lib:')) ? sel : null
+          }
+        />
+        <p className="text-xs text-slate-text">
+          Library templates are general starting points written by Signature Tender, not legal
+          advice. Laws differ by country and state; have important documents reviewed by a qualified
+          professional.
+        </p>
+      </div>
+    );
+  }
   const res = await listTemplates(db(), { userId: user.id }, membership.workspace.id, {
     tab: one(sp.tab) as 'all',
     category: one(sp.category),

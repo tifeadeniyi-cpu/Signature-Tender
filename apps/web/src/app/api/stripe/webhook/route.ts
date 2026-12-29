@@ -6,6 +6,7 @@ import {
   applyCheckoutCompleted,
   applyInvoice,
   applyReversal,
+  applyDisputeClosed,
   qualifyReferralPayment,
   type ReferralNotice,
   applySubscription,
@@ -246,8 +247,19 @@ async function handle(event: Stripe.Event) {
     case 'refund.failed':
       await syncRefund(event.data.object);
       return;
+    case 'charge.dispute.closed': {
+      await syncDispute(event.data.object);
+      // Document Credits: a dispute closed as won restores the credits it removed.
+      const pi = id(event.data.object.payment_intent);
+      if (pi)
+        await applyDisputeClosed(db(), {
+          paymentIntentId: pi,
+          disputeId: event.data.object.id,
+          status: event.data.object.status,
+        });
+      return;
+    }
     case 'charge.dispute.updated':
-    case 'charge.dispute.closed':
     case 'charge.dispute.funds_withdrawn':
     case 'charge.dispute.funds_reinstated':
       await syncDispute(event.data.object);

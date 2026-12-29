@@ -2,23 +2,36 @@
 import { useActionState } from 'react';
 import { Button } from '@/components/ui/button';
 import { FormStatus } from '@/components/ui/form-status';
-import { useTemplateAction } from '../../actions';
+import { useLibraryTemplateAction, useTemplateAction } from '../../actions';
+import { VariableInputs, type VariableView } from '@/components/templates/variable-inputs';
 
 const input = 'h-10 rounded-lg border border-border bg-white px-3 text-sm font-normal';
 const label = 'flex flex-col gap-1 text-sm font-medium text-heading';
 
 export function UseTemplateForm({
   templateId,
+  librarySlug,
   defaultTitle,
   roles,
   contacts,
+  variables = [],
+  currencySymbol,
 }: {
-  templateId: string;
+  templateId?: string;
+  /** Library templates use their role keys instead of placeholder ids. */
+  librarySlug?: string;
   defaultTitle: string;
   roles: { id: string; label: string; action: string }[];
   contacts: { name: string; email: string }[];
+  variables?: VariableView[];
+  currencySymbol?: string;
 }) {
-  const [state, act, pending] = useActionState(useTemplateAction.bind(null, templateId), null);
+  const [state, act, pending] = useActionState(
+    librarySlug
+      ? useLibraryTemplateAction.bind(null, librarySlug)
+      : useTemplateAction.bind(null, templateId!),
+    null,
+  );
   return (
     <form action={act} aria-label="Use template" className="flex flex-col gap-4">
       <label className={label}>
@@ -45,7 +58,7 @@ export function UseTemplateForm({
           <legend className="px-1 text-sm font-semibold text-heading">
             {r.label} <span className="font-normal">({r.action})</span>
           </legend>
-          <input type="hidden" name="placeholderId" value={r.id} />
+          <input type="hidden" name={librarySlug ? 'roleKey' : 'placeholderId'} value={r.id} />
           <div className="grid gap-3 sm:grid-cols-2">
             <label className={label}>
               {r.label} name
@@ -71,6 +84,7 @@ export function UseTemplateForm({
           </div>
         </fieldset>
       ))}
+      <VariableInputs variables={variables} currencySymbol={currencySymbol} />
       <p className="text-xs">
         This creates a draft document. Nothing is sent until you review it and choose Send.
       </p>

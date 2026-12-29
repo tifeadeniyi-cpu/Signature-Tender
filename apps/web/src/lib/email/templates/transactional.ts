@@ -163,15 +163,26 @@ export function renderSigningRequest(
     retrieveUrl: string;
     isTest: boolean;
     reminder?: boolean;
+    /** The sender's own subject line. */
+    customSubject?: string | null;
+    /** Recipients sign in to (or create) a free account with this email before signing. */
+    requireSignIn?: boolean;
   },
 ): RenderedEmail {
   const title = oneLine(i.title, 160) || 'Untitled document';
+  const custom = oneLine(i.customSubject ?? '', 200);
   const sender = oneLine(i.senderName, 120) || 'Someone';
   const workspace = oneLine(i.workspaceName, 120);
   const from = fromLine(sender, workspace);
   return render({
     ...i,
-    subject: i.reminder ? `Reminder: Please sign ${title}` : `Please sign: ${title}`,
+    subject: custom
+      ? i.reminder
+        ? `Reminder: ${custom}`
+        : custom
+      : i.reminder
+        ? `Reminder: Please sign ${title}`
+        : `Please sign: ${title}`,
     preheader: i.reminder
       ? `${title} is still waiting for your signature.`
       : `${from} sent you ${title} to review and sign.`,
@@ -190,7 +201,11 @@ export function renderSigningRequest(
         ]
       : [
           [`${from} has sent you `, { b: title }, ' to review and sign.'],
-          ['It only takes a few minutes, and you do not need an account.'],
+          [
+            i.requireSignIn
+              ? `To sign, sign in to Signature Tender with ${oneLine(i.recipientEmail, 200)}, or create a free account with that email.`
+              : 'It only takes a few minutes, and you do not need an account.',
+          ],
         ],
     quote: i.message ? { label: `Message from ${sender}`, text: i.message.slice(0, 2000) } : null,
     button: { label: 'Review & Sign', href: i.url, icon: 'pen-white' },

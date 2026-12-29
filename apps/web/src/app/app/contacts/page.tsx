@@ -9,6 +9,9 @@ import { buttonClass } from '@/components/ui/button';
 import { cn } from '@/lib/cn';
 import { AddContact, CONTACT_TYPE_LABELS, ImportContacts } from './contact-forms';
 
+import { appV2Enabled } from '@/lib/app-v2';
+import { ContactsV2 } from './_v2/contacts-v2';
+
 export const metadata = { title: 'Contacts' };
 const fmt = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeZone: 'UTC' });
 type Params = Record<string, string | string[] | undefined>;
@@ -16,6 +19,7 @@ const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) 
 
 export default async function ContactsPage({ searchParams }: { searchParams: Promise<Params> }) {
   const sp = await searchParams;
+  if (await appV2Enabled()) return <ContactsV2 ctx={await requireWorkspace()} sp={sp} />;
   const { user, membership } = await requireWorkspace();
   if (!hasPermission(membership.permissions, 'contacts.view'))
     return (

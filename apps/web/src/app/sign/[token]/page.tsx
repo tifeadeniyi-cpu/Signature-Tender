@@ -9,7 +9,7 @@ import {
   type Brand,
 } from '@st/core';
 import { db } from '@/lib/db';
-import { requestMeta } from '@/lib/session';
+import { getSession, requestMeta } from '@/lib/session';
 import { readSignSession } from '@/lib/sign-session';
 import { purchasedForSigner } from '@/lib/studio';
 import { buttonClass } from '@/components/ui/button';
@@ -22,6 +22,58 @@ import { PreviewModal } from './preview-modal';
 import { SignChrome } from '../sign-chrome';
 
 export const dynamic = 'force-dynamic';
+
+/** Whether the signed-in account is verified and uses this recipient's address. */
+async function accountMatches(email: string) {
+  const s = await getSession();
+  return Boolean(s?.user.emailVerified && s.user.email.toLowerCase() === email.toLowerCase());
+}
+
+function SignInRequired({
+  token,
+  view,
+  signedInAs,
+}: {
+  token: string;
+  view: SignerView;
+  signedInAs: string | null;
+}) {
+  const next = encodeURIComponent(`/sign/${token}`);
+  return (
+    <Shell test={view.isTest}>
+      <div className="rounded-2xl border border-border bg-white p-6 shadow-card">
+        <h1 className="font-display text-2xl text-heading">Sign in to review and sign</h1>
+        <p className="mt-2 text-sm">
+          {view.senderName} asked recipients to sign in to Signature Tender before signing{' '}
+          <strong>{view.title}</strong>. Sign in or create a free account with{' '}
+          <strong>{view.recipient.email}</strong>. Signing is free for you.
+        </p>
+        <p className="mt-2 text-sm">
+          Eligible participants may receive 10 Document Credits after the signing request is
+          completed. Credits are promotional service credits, not cash, and rewards have eligibility
+          conditions.
+        </p>
+        {signedInAs ? (
+          <Alert tone="warning" className="mt-4">
+            You are signed in as {signedInAs}. This document was sent to {view.recipient.email}.
+            Sign out, then sign in with that address.
+          </Alert>
+        ) : null}
+        <div className="mt-5 flex flex-wrap gap-2">
+          <Link href={`/sign-in?next=${next}`} className={buttonClass('gold', 'md')}>
+            Sign in
+          </Link>
+          <Link
+            href={`/sign-up?next=${next}&email=${encodeURIComponent(view.recipient.email)}`}
+            className={buttonClass('secondary', 'md')}
+          >
+            Create a free account
+          </Link>
+        </div>
+      </div>
+    </Shell>
+  );
+}
 
 const fmt = new Intl.DateTimeFormat('en-US', { dateStyle: 'long', timeZone: 'UTC' });
 const fmtShort = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeZone: 'UTC' });
@@ -122,6 +174,22 @@ export default async function SignPage({
     throw err;
   }
   const brand = await getBrand(db(), view.workspaceId).catch(() => null);
+  // The sender requires a signed-in account whose verified email is this recipient's address.
+  if (
+    view.requireAccountSignIn &&
+    ['start', 'verify', 'consent', 'sign'].includes(view.stage) &&
+    !(await accountMatches(view.recipient.email))
+  )
+    return (
+      <SignChrome>
+        {brand ? <BrandBar brand={brand} workspaceId={view.workspaceId} /> : null}
+        <SignInRequired
+          token={token}
+          view={view}
+          signedInAs={(await getSession())?.user.email ?? null}
+        />
+      </SignChrome>
+    );
   if (view.stage === 'sign') return stage(view, token, session, preview);
   return (
     <SignChrome>
