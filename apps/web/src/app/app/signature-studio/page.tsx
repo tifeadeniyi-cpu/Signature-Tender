@@ -6,6 +6,7 @@ import {
   getDesign,
   listLibrary,
   listSavedStyles,
+  isComplimentaryUser,
   normalizeDesign,
   publicStudioSettings,
   studioPriceFor,
@@ -40,6 +41,7 @@ export default async function AppStudioPage({
   if (!settings.enabled) notFound();
   const sp = await searchParams;
   const v2 = await appV2Enabled();
+  const complimentary = await isComplimentaryUser(db(), user.id);
 
   let resume: {
     id: string | null;
@@ -59,21 +61,23 @@ export default async function AppStudioPage({
   }
 
   if (!v2) {
-    const saved = (await listLibrary(db(), user.id))
-      .slice(0, 30)
-      .map((d) => ({
-        id: d.id,
-        name: d.name,
-        status: d.status,
-        style: d.style,
-        kind: d.kind,
-        design: d.design,
-      }));
+    const saved = (await listLibrary(db(), user.id)).slice(0, 30).map((d) => ({
+      id: d.id,
+      name: d.name,
+      status: d.status,
+      style: d.style,
+      kind: d.kind,
+      design: d.design,
+    }));
     return (
       <div className="flex flex-col gap-6">
         <PageHeader
           title="Signature Studio"
-          description={`Design your own handwritten signature. Preview free, download for ${formatMoney(settings.priceCents, settings.currency)}.`}
+          description={
+            complimentary
+              ? 'Design your own handwritten signature. Downloads are free on your account.'
+              : `Design your own handwritten signature. Preview free, download for ${formatMoney(settings.priceCents, settings.currency)}.`
+          }
           actions={
             <Link
               href="/app/signature-studio/library"
@@ -90,6 +94,7 @@ export default async function AppStudioPage({
             saved={saved}
             resume={resume}
             context="app"
+            complimentary={complimentary}
           />
         </div>
       </div>
@@ -142,6 +147,7 @@ export default async function AppStudioPage({
         resume={resume ? { ...resume, formats: availableFormats(resume.design) } : null}
         context="app"
         priceLabel={priceLabel}
+        complimentary={complimentary}
         applyOnOpen={sp.template || style ? { template: sp.template, style } : null}
       />
     );

@@ -14,6 +14,7 @@ import {
   clearCardOnFile,
   finishStripeEvent,
   recordCardOnFile,
+  recordPayout,
   sendPaidRequest,
 } from '@st/core';
 import { db } from '@/lib/db';
@@ -30,6 +31,15 @@ import {
 } from '@st/core/studio/server';
 import { studioDeps, studioSettings } from '@/lib/studio';
 import { sendInvitations } from '@/lib/signing-mail';
+import {
+  bestEffort,
+  syncCharge,
+  syncChargeRefunds,
+  syncDispute,
+  syncRefund,
+  payoutFacts,
+} from '@/lib/revenue-sync';
+import { sendCheckoutAlert } from '@/lib/checkout-alert';
 
 export const dynamic = 'force-dynamic';
 
@@ -132,32 +142,36 @@ async function cardSaved(s: Stripe.Checkout.Session) {
     });
 }
 
+/** A paid (or free) checkout finished: grant, unlock or link whatever was bought. */
+async function checkoutCompleted(s: Stripe.Checkout.Session) {
+  if (s.mode === 'setup') {
+    if (s.metadata?.st_purpose === 'card_on_file') await cardSaved(s);
+    return;
+  }
+  if (isStudio(s)) {
+    await studioCompleted(s);
+    return;
+  }
+  const out = await applyCheckoutCompleted(db(), checkoutFacts(s));
+  if (out.action === 'dispatch') {
+    await dispatchPaid(out.requestId, out.dispatchAs);
+    await referralStep(() => qualifyReferralPayment(db(), out.paymentId));
+  }
+  // Sessions without our metadata are matched by their id instead.
+  if (out.action === 'none' && out.reason === 'unknown_session') await studioCompleted(s);
+}
+
 async function handle(event: Stripe.Event) {
   switch (event.type) {
     case 'payment_method.detached':
       await clearCardOnFile(db(), event.data.object.id);
       return;
     case 'checkout.session.completed':
-    case 'checkout.session.async_payment_succeeded': {
-      if (event.data.object.mode === 'setup') {
-        if (event.data.object.metadata?.st_purpose === 'card_on_file')
-          await cardSaved(event.data.object);
-        return;
-      }
-      if (isStudio(event.data.object)) {
-        await studioCompleted(event.data.object);
-        return;
-      }
-      const out = await applyCheckoutCompleted(db(), checkoutFacts(event.data.object));
-      if (out.action === 'dispatch') {
-        await dispatchPaid(out.requestId, out.dispatchAs);
-        await referralStep(() => qualifyReferralPayment(db(), out.paymentId));
-      }
-      // Sessions without our metadata are matched by their id instead.
-      if (out.action === 'none' && out.reason === 'unknown_session')
-        await studioCompleted(event.data.object);
+    case 'checkout.session.async_payment_succeeded':
+      await checkoutCompleted(event.data.object);
+      // Owner alert after the payment work succeeded; never fails the webhook.
+      await sendCheckoutAlert(event.data.object);
       return;
-    }
     case 'checkout.session.expired':
       await applyCheckoutClosed(db(), event.data.object.id, 'expired');
       await applyStudioCheckoutClosed(db(), event.data.object.id, 'expired');
@@ -197,6 +211,11 @@ async function handle(event: Stripe.Event) {
             amountRefunded: event.data.object.amount_refunded,
           });
       }
+      const charge = event.data.object;
+      await bestEffort('charge refunded', async () => {
+        await syncCharge(charge);
+        await syncChargeRefunds(charge);
+      });
       return;
     }
     case 'charge.dispute.created': {
@@ -210,9 +229,27 @@ async function handle(event: Stripe.Event) {
         await referralStep(async () => r.referralNotices);
         if (!r.found) await applyStudioReversal(db(), { paymentIntentId: pi, kind: 'dispute' });
       }
+      const dispute = event.data.object;
+      await bestEffort('dispute created', () => syncDispute(dispute));
       return;
     }
+    // Transactions & Revenue records: each charge and its fee, each refund, each dispute's
+    // progress and outcome. A won dispute returns the purchase to paid (see recordDispute).
+    case 'charge.succeeded':
+    case 'charge.failed':
+    case 'charge.updated':
+    case 'charge.captured':
+      await syncCharge(event.data.object);
+      return;
+    case 'charge.refund.updated':
+    case 'refund.created':
+    case 'refund.updated':
+    case 'refund.failed':
+      await syncRefund(event.data.object);
+      return;
     case 'charge.dispute.closed': {
+      await syncDispute(event.data.object);
+      // Document Credits: a dispute closed as won restores the credits it removed.
       const pi = id(event.data.object.payment_intent);
       if (pi)
         await applyDisputeClosed(db(), {
@@ -222,6 +259,19 @@ async function handle(event: Stripe.Event) {
         });
       return;
     }
+    case 'charge.dispute.updated':
+    case 'charge.dispute.funds_withdrawn':
+    case 'charge.dispute.funds_reinstated':
+      await syncDispute(event.data.object);
+      return;
+    // Sales & Usage Ledger: payouts to the bank, for reconciliation (never counted as revenue).
+    case 'payout.created':
+    case 'payout.updated':
+    case 'payout.paid':
+    case 'payout.failed':
+    case 'payout.canceled':
+      await recordPayout(db(), payoutFacts(event.data.object));
+      return;
     default:
       return;
   }

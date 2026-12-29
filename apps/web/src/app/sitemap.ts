@@ -24,6 +24,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     ['/sign-up', 0.5, 'monthly'],
     ['/legal/terms', 0.2, 'yearly'],
     ['/legal/privacy', 0.2, 'yearly'],
+    ['/legal/refunds', 0.2, 'yearly'],
     ['/legal/esign-disclosure', 0.2, 'yearly'],
   ];
   return pages.map(([path, priority, changeFrequency]) => ({

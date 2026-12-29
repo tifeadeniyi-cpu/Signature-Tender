@@ -6,14 +6,17 @@ import { AppError } from '@st/core';
 import {
   STUDIO_EVENTS,
   abandonStudioCheckout,
+  applyStudioComplimentary,
   attachStudioCheckout,
   beginStudioCheckout,
   deleteDesign,
   archiveDesign,
   duplicateDesign,
   getPurchasedDesign,
+  generateStudioAssets,
   getStudioCheckoutStatus,
   hitRateLimit,
+  isComplimentaryUser,
   recordStudioEvent,
   renameDesign,
   saveDraft,
@@ -31,6 +34,7 @@ import {
   JPEG_BACKGROUNDS,
   signDownloadLink,
   studioActor,
+  studioDeps,
   studioSettings,
   type DownloadFormat,
   type JpegBackground,
@@ -169,7 +173,9 @@ const STRIPE_DOWN =
 
 export type StudioPayment =
   | { mode: 'popup'; purchaseId: string; clientSecret: string; publishableKey: string }
-  | { mode: 'redirect'; url: string };
+  | { mode: 'redirect'; url: string }
+  /** A complimentary account: the design is already unlocked, no payment was taken. */
+  | { mode: 'free'; designId: string; formats: StudioFormat[] };
 
 /**
  * "Pay $0.99 & Unlock". The amount comes from settings, and payment is confirmed only by the
@@ -186,11 +192,9 @@ export async function startStudioPaymentAction(
       message: 'Your session has ended. Sign in again to pay; your design is saved.',
     };
   const settings = await studioSettings();
-  if (!(await paymentsAvailable()))
-    return {
-      ok: false,
-      message: 'Payments are not switched on yet. Your design is saved in your library.',
-    };
+  const free = await isComplimentaryUser(db(), user.id);
+  if (!free && !(await paymentsAvailable()))
+    return { ok: false, message: 'Payments are not switched on yet. Your design is saved in your library.' };
   if (!(await hitRateLimit(db(), `checkout:${user.id}`, settings.limits.checkoutsPerHour)))
     return { ok: false, message: SLOW_DOWN };
   const publishableKey = stripePublishableKey();
@@ -199,6 +203,7 @@ export async function startStudioPaymentAction(
     const plan = await beginStudioCheckout(db(), user.id, designId, settings, {
       countryCode: country,
     });
+    if (plan.complimentary) return { ok: true, payment: await unlockFree(user.id, plan.purchaseId, settings) };
     try {
       const meta = { st_kind: 'signature_studio', st_purchase_id: plan.purchaseId };
       // Back to the return page on the site the buyer is using, so they stay signed in.
@@ -265,6 +270,23 @@ export async function startStudioPaymentAction(
   } catch (err) {
     return fail(err);
   }
+}
+
+/** Unlocks a complimentary account's design straight away and makes its files. Never charges. */
+async function unlockFree(
+  userId: string,
+  purchaseId: string,
+  settings: Awaited<ReturnType<typeof studioSettings>>,
+): Promise<StudioPayment> {
+  const done = await applyStudioComplimentary(db(), userId, purchaseId);
+  await recordStudioEvent(db(), 'purchase_completed', { userId, designId: done.designId }).catch(() => undefined);
+  try {
+    await generateStudioAssets(db(), studioDeps(), done.purchaseId, settings);
+  } catch (err) {
+    console.error(`Studio files for ${done.purchaseId} will be generated on download`, err);
+  }
+  const info = await getPurchasedDesign(db(), userId, done.designId, settings);
+  return { mode: 'free', designId: done.designId, formats: info?.formats ?? [] };
 }
 
 export type StudioPaymentStatus =

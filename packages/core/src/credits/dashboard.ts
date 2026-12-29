@@ -11,7 +11,7 @@ import {
 } from '@st/db';
 import { AppError } from '../errors';
 import {
-  CATEGORY_LABEL,
+  SERVICE_CATEGORY_LABEL,
   packageOptions,
   priceForCredits,
   rateHeadline,
@@ -504,7 +504,7 @@ export async function getCreditDashboard(
       .filter(([, n]) => n > 0)
       .map(([key, credits]) => ({
         key,
-        label: CATEGORY_LABEL[key],
+        label: SERVICE_CATEGORY_LABEL[key],
         credits,
         pct: used ? Math.round((credits / used) * 100) : 0,
       }))

@@ -18,6 +18,14 @@ export function safeNextPath(next: string | null | undefined): string | null {
   if (next === '/admin') return next;
   // A signing link whose sender requires recipients to sign in first.
   if (/^\/sign\/[A-Za-z0-9_-]{43}$/.test(next)) return next;
+  // Transactions & Revenue money actions ask for a fresh sign-in, then return to the same form.
+  if (
+    new RegExp(
+      `^/admin/revenue/(refund\\?txn=${UUID}|subscription\\?sid=sub_[A-Za-z0-9_]{3,250}|credit-adjustment(\\?org=ORG-[0-9A-F]{8,32})?|dispute\\?id=(dp|du)_[A-Za-z0-9_]{3,250})$`,
+      'i',
+    ).test(next)
+  )
+    return next;
   return null;
 }
 

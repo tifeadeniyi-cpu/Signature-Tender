@@ -43,7 +43,7 @@ export async function createRateDraftAction(_p: State, form: FormData): Promise<
         note: String(form.get('note') ?? ''),
       },
     );
-    revalidatePath('/admin/credits');
+    revalidatePath('/admin/document-credits');
     return { ok: true, message: 'Draft saved. It changes nothing until you publish it.' };
   } catch (err) {
     return failed(err);
@@ -54,7 +54,7 @@ export async function publishRateAction(id: string, _p: State): Promise<State> {
   const { user } = await requireAdmin('settings.manage', 'credits');
   try {
     await publishCreditRate(db(), { userId: user.id }, id);
-    revalidatePath('/admin/credits');
+    revalidatePath('/admin/document-credits');
     return {
       ok: true,
       message: 'Published. New purchases use this rate; past payments keep theirs.',
@@ -90,7 +90,7 @@ export async function saveCreditSettingsAction(_p: State, form: FormData): Promi
           .filter(Boolean),
       },
     );
-    revalidatePath('/admin/credits');
+    revalidatePath('/admin/document-credits');
     return { ok: true, message: 'Settings saved and audited.' };
   } catch (err) {
     return failed(err);

@@ -52,6 +52,7 @@ const FOOTER: { title: string; links: [string, string][] }[] = [
     links: [
       ['Terms', '/legal/terms'],
       ['Privacy', '/legal/privacy'],
+      ['Refunds', '/legal/refunds'],
       ['Electronic Signature Disclosure', '/legal/esign-disclosure'],
     ],
   },

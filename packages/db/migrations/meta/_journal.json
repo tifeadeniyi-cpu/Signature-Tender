@@ -220,13 +220,6 @@
       "breakpoints": true
     },
     {
-      "idx": 31,
-      "version": "7",
-      "when": 1794713700000,
-      "tag": "0031_command_center",
-      "breakpoints": true
-    },
-    {
       "idx": 32,
       "version": "7",
       "when": 1794709533707,
@@ -241,6 +234,13 @@
       "breakpoints": true
     },
     {
+      "idx": 31,
+      "version": "7",
+      "when": 1794713700000,
+      "tag": "0031_command_center",
+      "breakpoints": true
+    },
+    {
       "idx": 34,
       "version": "7",
       "when": 1794713782843,
@@ -250,141 +250,197 @@
     {
       "idx": 35,
       "version": "7",
-      "when": 1794719516123,
-      "tag": "0036_security_prompt",
+      "when": 1794719515123,
+      "tag": "0035_analytics_tracking",
       "breakpoints": true
     },
     {
       "idx": 36,
       "version": "7",
-      "when": 1797015266686,
-      "tag": "0040_document_tools",
+      "when": 1794719516123,
+      "tag": "0036_security_prompt",
       "breakpoints": true
     },
     {
       "idx": 37,
       "version": "7",
-      "when": 1797015267686,
+      "when": 1797013114397,
       "tag": "0037_global_pricing",
       "breakpoints": true
     },
     {
       "idx": 38,
       "version": "7",
-      "when": 1797015268686,
+      "when": 1797013115397,
       "tag": "0038_global_pricing_rls",
       "breakpoints": true
     },
     {
       "idx": 39,
       "version": "7",
-      "when": 1797015269686,
+      "when": 1797013116397,
       "tag": "0039_pricing_sync_payg",
       "breakpoints": true
     },
     {
       "idx": 40,
       "version": "7",
-      "when": 1797015369686,
-      "tag": "0041_document_library",
+      "when": 1797013341374,
+      "tag": "0040_revenue_admin",
       "breakpoints": true
     },
     {
       "idx": 41,
       "version": "7",
-      "when": 1797015469686,
-      "tag": "0042_contacts_v2",
+      "when": 1797013342374,
+      "tag": "0041_revenue_admin_rls",
       "breakpoints": true
     },
     {
       "idx": 42,
       "version": "7",
-      "when": 1797015569686,
-      "tag": "0043_document_details",
+      "when": 1797013343374,
+      "tag": "0042_revenue_money_actions",
       "breakpoints": true
     },
     {
       "idx": 43,
       "version": "7",
-      "when": 1797015669686,
-      "tag": "0044_signing_rewards",
+      "when": 1797013344374,
+      "tag": "0043_revenue_complimentary",
       "breakpoints": true
     },
     {
       "idx": 44,
       "version": "7",
-      "when": 1797015769686,
-      "tag": "0045_field_review",
+      "when": 1797013350000,
+      "tag": "0044_website_analytics",
       "breakpoints": true
     },
     {
       "idx": 45,
       "version": "7",
-      "when": 1797015869686,
-      "tag": "0046_studio_saved_styles",
+      "when": 1797013351000,
+      "tag": "0045_sales_ledger",
       "breakpoints": true
     },
     {
       "idx": 46,
       "version": "7",
-      "when": 1797015969686,
-      "tag": "0047_templates_library",
+      "when": 1797016000000,
+      "tag": "0046_credit_upsell_reporting",
       "breakpoints": true
     },
     {
       "idx": 47,
       "version": "7",
-      "when": 1797054853728,
-      "tag": "0048_billing_credits",
+      "when": 1798560000000,
+      "tag": "0047_document_tools",
       "breakpoints": true
     },
     {
       "idx": 48,
       "version": "7",
-      "when": 1797056580461,
-      "tag": "0049_self_sign_sessions",
+      "when": 1798560001000,
+      "tag": "0048_document_library",
       "breakpoints": true
     },
     {
       "idx": 49,
       "version": "7",
-      "when": 1797058431598,
-      "tag": "0050_document_tools_expansion",
+      "when": 1798560002000,
+      "tag": "0049_contacts_v2",
       "breakpoints": true
     },
     {
       "idx": 50,
       "version": "7",
-      "when": 1797079222621,
-      "tag": "0051_credit_rates_minimum_local",
+      "when": 1798560003000,
+      "tag": "0050_document_details",
       "breakpoints": true
     },
     {
       "idx": 51,
       "version": "7",
-      "when": 1797079282621,
-      "tag": "0052_document_workflows",
+      "when": 1798560004000,
+      "tag": "0051_signing_rewards",
       "breakpoints": true
     },
     {
       "idx": 52,
       "version": "7",
-      "when": 1797082389802,
-      "tag": "0053_pricing_versions",
+      "when": 1798560005000,
+      "tag": "0052_field_review",
       "breakpoints": true
     },
     {
       "idx": 53,
       "version": "7",
-      "when": 1797087115032,
-      "tag": "0054_pricing_decisions",
+      "when": 1798560006000,
+      "tag": "0053_studio_saved_styles",
       "breakpoints": true
     },
     {
       "idx": 54,
       "version": "7",
-      "when": 1797091994541,
-      "tag": "0055_hundred_credits_per_dollar",
+      "when": 1798560007000,
+      "tag": "0054_templates_library",
+      "breakpoints": true
+    },
+    {
+      "idx": 55,
+      "version": "7",
+      "when": 1798560008000,
+      "tag": "0055_billing_credits",
+      "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "7",
+      "when": 1798560009000,
+      "tag": "0056_self_sign_sessions",
+      "breakpoints": true
+    },
+    {
+      "idx": 57,
+      "version": "7",
+      "when": 1798560010000,
+      "tag": "0057_document_tools_expansion",
+      "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "7",
+      "when": 1798560011000,
+      "tag": "0058_credit_rates_minimum_local",
+      "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "7",
+      "when": 1798560012000,
+      "tag": "0059_document_workflows",
+      "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "7",
+      "when": 1798560013000,
+      "tag": "0060_pricing_versions",
+      "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "7",
+      "when": 1798560014000,
+      "tag": "0061_pricing_decisions",
+      "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "7",
+      "when": 1798560015000,
+      "tag": "0062_hundred_credits_per_dollar",
       "breakpoints": true
     }
   ]

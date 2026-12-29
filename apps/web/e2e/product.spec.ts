@@ -65,7 +65,13 @@ test.describe('Product page', () => {
 
   test('demos work in the browser without saving anything', async ({ page }) => {
     const posts: string[] = [];
-    page.on('request', (r) => r.method() !== 'GET' && posts.push(r.url()));
+    // The anonymous visit, page view and click counters (coarse codes only) are the expected posts.
+    page.on('request', (r) => {
+      if (r.method() === 'GET') return;
+      if (/\/api\/t\/(visit|view|click)$/.test(r.url()))
+        expect(r.postData() ?? '').not.toContain('Casey');
+      else posts.push(r.url());
+    });
     await page.goto('/product');
     await page.getByRole('link', { name: 'Explore Features' }).click();
     await expect(page).toHaveURL(/#features$/);

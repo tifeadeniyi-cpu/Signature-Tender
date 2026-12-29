@@ -8,6 +8,8 @@ import { Button, buttonClass } from '@/components/ui/button';
 import { Alert } from '@/components/ui/feedback';
 import { payForRequestAction } from '@/app/app/billing/actions';
 import { sendWithCreditAction, sendWithDocumentCreditsAction } from '../actions';
+import { RequestPaymentChoice } from '@/components/billing/request-payment-choice';
+import type { OffersView } from '@/components/billing/money';
 
 /** Shown while a real request waits for payment. Sending happens only after Stripe confirms. */
 export function PaymentCard({
@@ -22,9 +24,20 @@ export function PaymentCard({
   cancelled,
   selfSign = false,
   docCredits = null,
+  offers = null,
+  signers = 1,
+  purchased = 0,
+  allowance = 0,
+  subscribed = false,
 }: {
   /** Pay with Document Credits instead (when no signing credit is left). */
   docCredits?: { credits: number; explanation: string; available: number } | null;
+  /** Prices for the "Ready to Send Your Document?" choice; null hides it. */
+  offers?: OffersView | null;
+  signers?: number;
+  purchased?: number;
+  allowance?: number;
+  subscribed?: boolean;
   /** "Sign it yourself": a flat price for this document; credits are not used. */
   selfSign?: boolean;
   documentId: string;
@@ -53,7 +66,7 @@ export function PaymentCard({
 
   // While Stripe confirms, check back every few seconds for up to two minutes.
   useEffect(() => {
-    if (status !== 'payment_processing') return;
+    if (status !== 'payment_processing' || cancelled) return;
     let n = 0;
     const t = setInterval(() => {
       n += 1;
@@ -61,11 +74,22 @@ export function PaymentCard({
       if (n >= 40) clearInterval(t);
     }, 3000);
     return () => clearInterval(t);
-  }, [status, router]);
+  }, [status, router, cancelled]);
 
   useEffect(() => {
     if (creditState?.ok) router.refresh();
   }, [creditState, router]);
+
+  // Pay-per-request with nothing to cover it: offer the request alone, or with credits.
+  // After a cancelled checkout the request still shows as processing until Stripe expires that
+  // session, so the choice is offered again (an unexpected second payment is kept as credits).
+  const choose =
+    (status === 'awaiting_payment' || cancelled) &&
+    !selfSign &&
+    available === 0 &&
+    canPay &&
+    paymentsOn &&
+    offers;
 
   return (
     <Card className="mb-6 border-warning">
@@ -74,20 +98,24 @@ export function PaymentCard({
         <div className="flex flex-1 flex-col gap-3">
           <div>
             <h2 className="font-display text-xl">
-              {status === 'payment_processing'
-                ? 'Confirming your payment'
-                : selfSign
-                  ? 'Pay to sign this document'
-                  : 'Payment needed to send'}
+              {choose
+                ? 'Ready to Send Your Document?'
+                : status === 'payment_processing'
+                  ? 'Confirming your payment'
+                  : selfSign
+                    ? 'Pay to sign this document'
+                    : 'Payment needed to send'}
             </h2>
             <p className="mt-1 text-sm">
-              {status === 'payment_processing'
-                ? selfSign
-                  ? 'Stripe is confirming your payment. As soon as it does, you can sign. This page checks again automatically.'
-                  : 'Stripe is confirming your payment. As soon as it does, we send the request and email your recipients. This page checks again automatically.'
-                : selfSign
-                  ? `Signing your own document costs ${price}. No credit is used. You sign straight after paying.`
-                  : `This request is ready but has not been sent. Nobody has been emailed yet. Sending costs 1 credit or ${price}.`}
+              {choose
+                ? 'Pay for this request or save on future signing requests by adding credits. Nobody has been emailed yet.'
+                : status === 'payment_processing'
+                  ? selfSign
+                    ? 'Stripe is confirming your payment. As soon as it does, you can sign. This page checks again automatically.'
+                    : 'Stripe is confirming your payment. As soon as it does, we send the request and email your recipients. This page checks again automatically.'
+                  : selfSign
+                    ? `Signing your own document costs ${price}. No credit is used. You sign straight after paying.`
+                    : `This request is ready but has not been sent. Nobody has been emailed yet. Sending costs 1 credit or ${price}.`}
             </p>
           </div>
           {cancelled ? (
@@ -99,27 +127,38 @@ export function PaymentCard({
               payment would be kept as a credit.
             </Alert>
           ) : null}
-          <div className="flex flex-wrap gap-2">
+          {choose ? (
+            <RequestPaymentChoice
+              requestId={requestId}
+              offers={offers}
+              signers={signers}
+              purchased={purchased}
+              allowance={allowance}
+              subscribed={subscribed}
+              disabled={!liveOn}
+            />
+          ) : null}
+          {docCredits && available === 0 && !selfSign ? (
+            <form action={sendDoc}>
+              <Button
+                type="submit"
+                variant="gold"
+                loading={sendingDoc}
+                disabled={!liveOn || docCredits.available < docCredits.credits}
+              >
+                Use {docCredits.credits} Document Credits and send
+              </Button>
+              <p className="mt-1 text-xs">
+                {docCredits.explanation} · {docCredits.available} available
+              </p>
+            </form>
+          ) : null}
+          <div className={choose ? 'hidden' : 'flex flex-wrap gap-2'}>
             {available > 0 && !selfSign ? (
               <form action={sendCredit}>
                 <Button type="submit" loading={sendingCredit} disabled={!liveOn}>
                   Use a credit and send ({available} available)
                 </Button>
-              </form>
-            ) : null}
-            {docCredits && available === 0 && !selfSign ? (
-              <form action={sendDoc}>
-                <Button
-                  type="submit"
-                  variant="gold"
-                  loading={sendingDoc}
-                  disabled={!liveOn || docCredits.available < docCredits.credits}
-                >
-                  Use {docCredits.credits} Document Credits and send
-                </Button>
-                <p className="mt-1 text-xs">
-                  {docCredits.explanation} · {docCredits.available} available
-                </p>
               </form>
             ) : null}
             {canPay && paymentsOn && (available === 0 || selfSign) ? (

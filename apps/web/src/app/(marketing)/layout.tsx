@@ -8,6 +8,8 @@ import { organizationJsonLd } from '@/lib/seo';
 import { getPublicToolStates, marketingV2Enabled } from '@/lib/marketing-v2';
 import { getLocalizedPricing, getSelectableMarkets } from '@/lib/localized-pricing';
 import { db } from '@/lib/db';
+import { GoogleTag } from '@/components/analytics/google-tag';
+import { VisitBeacon } from '@/components/analytics/measure';
 
 export default async function MarketingLayout({ children }: { children: React.ReactNode }) {
   // The redesigned header and footer are switched on for staging only; production keeps these.
@@ -18,6 +20,8 @@ export default async function MarketingLayout({ children }: { children: React.Re
         <MarketingHeader />
         <main id="main">{children}</main>
         <MarketingFooter />
+        <GoogleTag />
+        <VisitBeacon />
       </>
     );
   const [states, pricing, markets, supportEmail] = await Promise.all([
@@ -39,6 +43,8 @@ export default async function MarketingLayout({ children }: { children: React.Re
       />
       <main id="main">{children}</main>
       <SiteFooter supportEmail={supportEmail} />
+      <GoogleTag />
+      <VisitBeacon />
     </>
   );
 }

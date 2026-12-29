@@ -122,7 +122,7 @@ export function packageOptions(rate: CreditRate) {
 }
 
 export type ServiceCategory = 'signing' | 'tools' | 'ai' | 'templates' | 'other';
-export const CATEGORY_LABEL: Record<ServiceCategory, string> = {
+export const SERVICE_CATEGORY_LABEL: Record<ServiceCategory, string> = {
   signing: 'Send for Signature',
   tools: 'Document Tools',
   ai: 'AI Tools',

@@ -13,7 +13,7 @@ import { Alert, Badge } from '@/components/ui/feedback';
 import { db } from '@/lib/db';
 import { providerEnv } from '@/lib/env';
 import { requireAdmin } from '@/lib/session';
-import { AdminForm } from '../credits/forms';
+import { AdminForm } from '../document-credits/forms';
 import { TestConnectionButton } from './test-button';
 import { saveProviderSettingsAction, saveToolsAdminAction, testProviderAction } from './actions';
 

@@ -22,6 +22,7 @@ import {
 } from '@st/core';
 import { db } from '@/lib/db';
 import { getVisitorCountry } from '@/lib/market';
+import { updateSubscriptionPlan } from '@/lib/plan-change';
 import { stripe } from '@/lib/stripe';
 import { paymentsAvailable, returnUrl } from '@/lib/billing';
 import { requireWorkspace, requestMeta } from '@/lib/session';
@@ -61,7 +62,13 @@ async function checkout(input: CheckoutInput, returnPath: string): Promise<Billi
         customer = c.id;
         await linkStripeCustomer(db(), actor, workspaceId, customer);
       }
-      const meta = { st_payment_id: plan.paymentId, st_workspace_id: workspaceId };
+      // Codes only: no document title, signer or content ever goes to Stripe.
+      const meta: Record<string, string> = {
+        st_payment_id: plan.paymentId,
+        st_workspace_id: workspaceId,
+        ...(plan.option ? { st_option: plan.option } : {}),
+        ...(plan.packCode ? { st_pack: plan.packCode } : {}),
+      };
       // The Sign for Yourself wizard returns to its own Review & Sign page.
       const back =
         plan.documentId && !returnPath.startsWith('/app/sign/')
@@ -77,24 +84,19 @@ async function checkout(input: CheckoutInput, returnPath: string): Promise<Billi
           mode: plan.mode,
           ...(customer ? { customer } : { customer_email: plan.customerEmail || undefined }),
           client_reference_id: plan.paymentId,
-          line_items: [
-            {
-              quantity: 1,
-              price_data: {
-                currency: plan.lineItem.currency.toLowerCase(),
-                unit_amount: plan.lineItem.amountCents,
-                ...tax.price,
-                product_data: {
-                  name: plan.lineItem.name,
-                  description: plan.lineItem.description,
-                  ...tax.product,
-                },
-                ...(plan.mode === 'subscription'
-                  ? { recurring: { interval: 'month' as const } }
-                  : {}),
-              },
+          // One checkout, one line per item (a request and an added pack both show on the receipt).
+          line_items: plan.lineItems.map((item) => ({
+            quantity: 1,
+            price_data: {
+              currency: item.currency.toLowerCase(),
+              unit_amount: item.amountCents,
+              ...tax.price,
+              product_data: { name: item.name, description: item.description, ...tax.product },
+              ...(plan.mode === 'subscription'
+                ? { recurring: { interval: 'month' as const } }
+                : {}),
             },
-          ],
+          })),
           metadata: meta,
           ...(plan.mode === 'payment'
             ? {
@@ -136,11 +138,44 @@ async function checkout(input: CheckoutInput, returnPath: string): Promise<Billi
   redirect(url);
 }
 
+/** Only our own in-app pages can be a return address. */
+function safeBack(path: string | undefined, fallback: string) {
+  return path && path.startsWith('/app/') && !path.startsWith('//') && !path.includes('\\')
+    ? path.slice(0, 300)
+    : fallback;
+}
+
 export async function buyCreditsAction(
   priceCode: string,
   _prev: BillingActionState,
 ): Promise<BillingActionState> {
   return checkout({ kind: 'credits', priceCode }, '/app/billing?tab=credits');
+}
+
+/**
+ * The Buy Signing Credits modal. Returns to the page it was opened from, so nothing on that page
+ * is lost; only the pack code comes from the browser, never a price or a credit count.
+ */
+export async function buyCreditsFromAction(
+  priceCode: string,
+  returnPath: string,
+): Promise<BillingActionState> {
+  return checkout({ kind: 'credits', priceCode }, safeBack(returnPath, '/app/billing?tab=credits'));
+}
+
+/**
+ * "Ready to send your document?": pay for this request, buy a pack that also pays for it, or pay
+ * for it and add a pack, all in one checkout. The server prices every option.
+ */
+export async function payForRequestWithAction(
+  requestId: string,
+  option: 'single' | 'pack' | 'single_plus_pack',
+  packCode: string | null,
+): Promise<BillingActionState> {
+  return checkout(
+    { kind: 'request', requestId, option, packCode: packCode ?? undefined },
+    '/app/documents',
+  );
 }
 
 export async function subscribeAction(
@@ -230,32 +265,7 @@ export async function changePlanAction(
     throw err;
   }
   try {
-    const s = stripe();
-    const productId = `st_plan_${change.plan.code}`;
-    try {
-      await s.products.retrieve(productId);
-    } catch {
-      await s.products.create({ id: productId, name: `Signature Tender ${change.plan.name}` });
-    }
-    const sub = await s.subscriptions.retrieve(change.subscriptionId);
-    const item = sub.items.data[0];
-    if (!item) throw new Error('Subscription has no items');
-    await s.subscriptions.update(change.subscriptionId, {
-      items: [
-        {
-          id: item.id,
-          price_data: {
-            currency: change.plan.currency.toLowerCase(),
-            product: productId,
-            unit_amount: change.plan.amountCents,
-            recurring: { interval: 'month' },
-          },
-        },
-      ],
-      metadata: { st_workspace_id: workspaceId, st_plan_code: change.plan.code },
-      proration_behavior: change.upgrade ? 'always_invoice' : 'none',
-      ...(change.upgrade ? { payment_behavior: 'error_if_incomplete' as const } : {}),
-    });
+    await updateSubscriptionPlan(change, workspaceId);
   } catch (err) {
     console.error('Plan change failed', err);
     return {

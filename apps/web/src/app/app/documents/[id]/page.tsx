@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { getVisitorCountry } from '@/lib/market';
 import { notFound, redirect } from 'next/navigation';
 import { Download, FileCheck2, Pencil, Archive as ArchiveIcon } from 'lucide-react';
 import {
@@ -16,6 +17,8 @@ import {
   isFeatureEnabled,
   quoteSendWithCredits,
   docBalances,
+  getCreditOffers,
+  recordUpsellImpression,
 } from '@st/core';
 import { withBillingSystem } from '@st/db';
 import { env } from '@/lib/env';
@@ -143,6 +146,16 @@ export default async function DocumentPage({
           }))
           .catch(() => null)
       : null;
+  // Prices for the pay-per-request choice, from the same price list as checkout.
+  const offers =
+    billing && !billing.selfSign && billing.canManage
+      ? await getCreditOffers(
+          db(),
+          actor,
+          r.workspaceId,
+          (await getVisitorCountry()).country,
+        ).catch(() => null)
+      : null;
   // Sign it yourself: your own document waiting for your signature.
   const selfSign = r.sentBy === user.id && isSelfSignRecipients(recipients, user.email);
   const awaitingMe =
@@ -150,6 +163,15 @@ export default async function DocumentPage({
   const [paymentsOn, liveOn] = needsPayment
     ? await Promise.all([paymentsAvailable(), liveSendingEnabled()])
     : [false, false];
+  // Counted once per request for Founder Admin (no document details are recorded).
+  if (
+    offers &&
+    paymentsOn &&
+    canSend &&
+    (billing?.balances?.available ?? 0) === 0 &&
+    (r.status === 'awaiting_payment' || checkout === 'cancelled')
+  )
+    await recordUpsellImpression(db(), actor, r.workspaceId, r.id).catch(() => undefined);
 
   const recipientsCard = (
     <Card>
@@ -262,6 +284,23 @@ export default async function DocumentPage({
           cancelled={checkout === 'cancelled'}
           selfSign={billing.selfSign}
           docCredits={docCredits}
+          offers={
+            offers
+              ? {
+                  currency: offers.currency,
+                  request: {
+                    amountCents: offers.request.amountCents,
+                    currency: offers.request.currency,
+                    source: offers.request.source,
+                  },
+                  packs: offers.packs,
+                }
+              : null
+          }
+          signers={recipients.filter((x) => x.role !== 'cc' && x.role !== 'viewer').length}
+          purchased={billing.balances?.purchased ?? 0}
+          allowance={billing.balances?.allowance ?? 0}
+          subscribed={billing.price?.source === 'overage'}
         />
       ) : null}
       {r.status === 'finalization_failed' ? (

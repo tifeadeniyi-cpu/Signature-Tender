@@ -310,7 +310,22 @@ export async function canSeeUpload(db: Database, actor: StudioActor, ref: string
 // ---------------------------------------------------------------------------------------------
 // Checkout
 
+/**
+ * app_config key listing user ids whose Signature Studio designs are free (the founder's account).
+ * The value is a JSON array of user ids. Only the database owner can change app_config, so no
+ * customer can add themselves. Removing an id turns normal payment back on for new designs.
+ */
+export const COMPLIMENTARY_USERS_KEY = 'billing.complimentary_users';
+
+/** Whether this user unlocks Signature Studio designs for free, without paying. */
+export async function isComplimentaryUser(db: Database | Tx, userId: string): Promise<boolean> {
+  const ids = await getConfigValue<unknown>(db as Database, COMPLIMENTARY_USERS_KEY, []);
+  return Array.isArray(ids) && ids.includes(userId);
+}
+
 export interface StudioCheckoutPlan {
+  /** True when the design is free for this user: there is no Stripe checkout, see applyStudioComplimentary. */
+  complimentary: boolean;
   purchaseId: string;
   designId: string;
   amountCents: number;
@@ -376,10 +391,11 @@ export async function beginStudioCheckout(
     if (!hasContent(design))
       throw new AppError('invalid', 'Create your signature before checking out.');
     checkAllowed(design, settings);
-    const [me] = await tx
-      .select({ email: schema.user.email })
-      .from(schema.user)
-      .where(eq(schema.user.id, userId));
+    const [me] = await tx.select({ email: schema.user.email }).from(schema.user).where(eq(schema.user.id, userId));
+    // A complimentary account records a $0 purchase that is never sent to Stripe, so finance
+    // reports see no revenue for it (payment_provider 'complimentary').
+    const free = await isComplimentaryUser(tx, userId);
+    const amountCents = free ? 0 : price.amountCents;
     const [p] = await tx
       .insert(schema.signaturePurchases)
       .values({
@@ -388,14 +404,16 @@ export async function beginStudioCheckout(
         designHash: hashOf(design),
         ownerUserId: userId,
         customerEmail: me?.email ?? null,
-        amountCents: price.amountCents,
+        paymentProvider: free ? 'complimentary' : 'stripe',
+        amountCents,
         currency: price.currency,
       })
       .returning({ id: schema.signaturePurchases.id });
     return {
+      complimentary: free,
       purchaseId: p!.id,
       designId: row.id,
-      amountCents: price.amountCents,
+      amountCents,
       currency: price.currency,
       customerEmail: me?.email ?? '',
       productName:
@@ -542,56 +560,106 @@ export async function applyStudioCheckoutCompleted(
       return { action: 'refund_duplicate', purchaseId: p.id, paymentIntentId: f.paymentIntentId };
     }
 
-    const now = new Date();
-    await tx
-      .update(schema.signaturePurchases)
-      .set({
-        paymentStatus: 'paid',
-        purchasedAt: now,
-        stripePaymentIntentId: f.paymentIntentId,
-        customerEmail: f.customerEmail ?? p.customerEmail,
-        failureReason: null,
-        updatedAt: now,
-      })
-      .where(eq(schema.signaturePurchases.id, p.id));
-    // Freeze the design as it was at checkout: the snapshot becomes the purchased artwork.
-    await tx
-      .update(schema.signatureDesigns)
-      .set({
-        design: p.designSnapshot,
-        canonicalDesignHash: p.designHash,
-        status: 'purchased',
-        purchasedAt: now,
-        updatedAt: now,
-      })
+    await grantPurchase(tx, p, { paymentIntentId: f.paymentIntentId, customerEmail: f.customerEmail ?? p.customerEmail });
+    return { action: 'fulfil', purchaseId: p.id, designId: p.signatureDesignId, userId: p.ownerUserId };
+  });
+}
+
+type PurchaseRow = typeof schema.signaturePurchases.$inferSelect;
+
+/** Marks a purchase paid, freezes the design and grants the one entitlement. System context only. */
+async function grantPurchase(
+  tx: Tx,
+  p: PurchaseRow,
+  f: { paymentIntentId: string | null; customerEmail: string | null },
+) {
+  const now = new Date();
+  await tx
+    .update(schema.signaturePurchases)
+    .set({
+      paymentStatus: 'paid',
+      purchasedAt: now,
+      stripePaymentIntentId: f.paymentIntentId,
+      customerEmail: f.customerEmail,
+      failureReason: null,
+      updatedAt: now,
+    })
+    .where(eq(schema.signaturePurchases.id, p.id));
+  // Freeze the design as it was at checkout: the snapshot becomes the purchased artwork.
+  await tx
+    .update(schema.signatureDesigns)
+    .set({
+      design: p.designSnapshot,
+      canonicalDesignHash: p.designHash,
+      status: 'purchased',
+      purchasedAt: now,
+      updatedAt: now,
+    })
+    .where(and(eq(schema.signatureDesigns.id, p.signatureDesignId), eq(schema.signatureDesigns.status, 'draft')));
+  await tx
+    .insert(schema.signatureEntitlements)
+    .values({ signatureDesignId: p.signatureDesignId, purchaseId: p.id, ownerUserId: p.ownerUserId })
+    .onConflictDoNothing();
+  await tx.insert(schema.auditEvents).values({
+    workspaceId: null,
+    actorUserId: p.ownerUserId,
+    action: 'studio.purchase_completed',
+    targetType: 'signature_purchase',
+    targetId: p.id,
+    metadata: {
+      amountCents: p.amountCents,
+      currency: p.currency,
+      designId: p.signatureDesignId,
+      ...(p.paymentProvider === 'complimentary' ? { complimentary: true } : {}),
+    },
+  });
+}
+
+/**
+ * Unlocks a design for a complimentary account (see isComplimentaryUser) without Stripe. Checks
+ * again, as the system, that the purchase is the owner's own $0 complimentary row and that the
+ * owner is still on the list, so a customer cannot unlock a design by calling this.
+ */
+export async function applyStudioComplimentary(
+  db: Database,
+  userId: string,
+  purchaseId: string,
+): Promise<{ purchaseId: string; designId: string }> {
+  if (!uuid.safeParse(purchaseId).success) throw new AppError('not_found', 'Purchase not found');
+  return withBillingSystem(db, async (tx) => {
+    const [p] = await tx
+      .select()
+      .from(schema.signaturePurchases)
+      .where(eq(schema.signaturePurchases.id, purchaseId))
+      .for('update');
+    if (!p || p.ownerUserId !== userId) throw new AppError('not_found', 'Purchase not found');
+    if (p.paymentStatus === 'paid' && p.paymentProvider === 'complimentary')
+      return { purchaseId: p.id, designId: p.signatureDesignId };
+    if (
+      p.paymentProvider !== 'complimentary' ||
+      p.amountCents !== 0 ||
+      p.paymentStatus !== 'pending' ||
+      !(await isComplimentaryUser(tx, userId))
+    )
+      throw new AppError('forbidden', 'This design needs to be paid for.');
+    const [active] = await tx
+      .select({ id: schema.signatureEntitlements.id })
+      .from(schema.signatureEntitlements)
       .where(
         and(
-          eq(schema.signatureDesigns.id, p.signatureDesignId),
-          eq(schema.signatureDesigns.status, 'draft'),
+          eq(schema.signatureEntitlements.signatureDesignId, p.signatureDesignId),
+          eq(schema.signatureEntitlements.accessStatus, 'active'),
         ),
       );
-    await tx
-      .insert(schema.signatureEntitlements)
-      .values({
-        signatureDesignId: p.signatureDesignId,
-        purchaseId: p.id,
-        ownerUserId: p.ownerUserId,
-      })
-      .onConflictDoNothing();
-    await tx.insert(schema.auditEvents).values({
-      workspaceId: null,
-      actorUserId: p.ownerUserId,
-      action: 'studio.purchase_completed',
-      targetType: 'signature_purchase',
-      targetId: p.id,
-      metadata: { amountCents: p.amountCents, currency: p.currency, designId: p.signatureDesignId },
-    });
-    return {
-      action: 'fulfil',
-      purchaseId: p.id,
-      designId: p.signatureDesignId,
-      userId: p.ownerUserId,
-    };
+    if (active) {
+      await tx
+        .update(schema.signaturePurchases)
+        .set({ paymentStatus: 'failed', failureReason: 'Design already unlocked.', updatedAt: new Date() })
+        .where(eq(schema.signaturePurchases.id, p.id));
+      throw new AppError('conflict', 'You already own this design. Download it from your library.');
+    }
+    await grantPurchase(tx, p, { paymentIntentId: null, customerEmail: p.customerEmail });
+    return { purchaseId: p.id, designId: p.signatureDesignId };
   });
 }
 

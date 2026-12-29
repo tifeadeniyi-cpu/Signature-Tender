@@ -21,6 +21,7 @@ export function TrackedLink({
   return (
     <Link
       href={href}
+      data-track={event ? `cta:${event}` : undefined}
       {...rest}
       onClick={(e) => {
         if (event) track(event, props);

@@ -1,4 +1,5 @@
 import { cookies, headers } from 'next/headers';
+import { getVisitorCountry } from '@/lib/market';
 import {
   formatMoney,
   getConfigValue,
@@ -8,7 +9,11 @@ import {
   isFounder,
   isPlatformAdmin,
   shouldShowSecurityPrompt,
+  getCreditOffers,
+  getCreditSummary,
 } from '@st/core';
+import { CreditsProvider } from '@/components/billing/credits';
+import { paymentsAvailable } from '@/lib/billing';
 import { listLibrary } from '@st/core/studio/server';
 import { AppSidebar } from '@/components/shell/sidebar';
 import { SIDEBAR_COOKIE, visibleNav } from '@/components/shell/nav';
@@ -29,6 +34,7 @@ import {
 } from '@/lib/app-v2';
 import { navItemsV2 } from '@/components/shell/nav';
 import { getBillingOverview, listDocuments } from '@st/core';
+import { ActiveTime } from '@/components/analytics/measure';
 
 export const dynamic = 'force-dynamic';
 export const metadata = { robots: NO_INDEX };
@@ -107,37 +113,77 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       })),
     };
   }
+  // One balance for every page, from the credit ledger; prices from the central price list.
+  const workspaceId = ctx.membership.workspace.id;
+  const credit = await getCreditSummary(db(), { userId: ctx.user.id }, workspaceId).catch(
+    () => null,
+  );
+  const [offers, paymentsOn] =
+    credit?.canBuy && !credit.unlimited
+      ? await Promise.all([
+          getCreditOffers(
+            db(),
+            { userId: ctx.user.id },
+            workspaceId,
+            (await getVisitorCountry()).country,
+          ).catch(() => null),
+          paymentsAvailable().catch(() => false),
+        ])
+      : [null, false];
   return (
-    <div className={`flex min-h-dvh ${v2On ? 'bg-white' : ''}`}>
-      {securityPrompt ? <ProtectAccountPrompt /> : null}
-      <AppSidebar
-        items={nav}
-        cta={cta}
-        plan={v2?.plan ?? null}
-        initialCollapsed={jar.get(SIDEBAR_COOKIE)?.value === 'collapsed'}
-      />
-      <div className="flex min-w-0 flex-1 flex-col">
-        {appEnv !== 'production' ? (
-          <div
-            className="bg-warning-bg px-4 py-1.5 text-center text-xs font-medium text-warning"
-            role="status"
-          >
-            {appEnv === 'staging' ? 'Staging' : 'Development'} environment. Do not upload real
-            customer documents.
-          </div>
-        ) : null}
-        <Topbar
-          ctx={ctx}
-          supportEmail={supportEmail}
-          nav={nav}
+    <CreditsProvider
+      summary={
+        credit
+          ? { ...credit, allowanceResetsAt: credit.allowanceResetsAt?.toISOString() ?? null }
+          : null
+      }
+      offers={
+        offers
+          ? {
+              currency: offers.currency,
+              request: {
+                amountCents: offers.request.amountCents,
+                currency: offers.request.currency,
+                source: offers.request.source,
+              },
+              packs: offers.packs,
+            }
+          : null
+      }
+      paymentsOn={paymentsOn}
+    >
+      <div className={`flex min-h-dvh ${v2On ? 'bg-white' : ''}`}>
+        {securityPrompt ? <ProtectAccountPrompt /> : null}
+        <AppSidebar
+          items={nav}
           cta={cta}
-          staffLink={staffLink}
-          v2={v2}
+          plan={v2?.plan ?? null}
+          initialCollapsed={jar.get(SIDEBAR_COOKIE)?.value === 'collapsed'}
         />
-        <main id="main" className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:py-8">
-          {children}
-        </main>
+        <div className="flex min-w-0 flex-1 flex-col">
+          {appEnv !== 'production' ? (
+            <div
+              className="bg-warning-bg px-4 py-1.5 text-center text-xs font-medium text-warning"
+              role="status"
+            >
+              {appEnv === 'staging' ? 'Staging' : 'Development'} environment. Do not upload real
+              customer documents.
+            </div>
+          ) : null}
+          <Topbar
+            ctx={ctx}
+            supportEmail={supportEmail}
+            nav={nav}
+            cta={cta}
+            staffLink={staffLink}
+            v2={v2}
+          />
+          <main id="main" className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:py-8">
+            {children}
+          </main>
+        </div>
       </div>
-    </div>
+      <ActiveTime />
+    </CreditsProvider>
   );
 }

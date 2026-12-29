@@ -43,6 +43,17 @@ test('founder edits a price in the workbook, releases it, and sees it in the his
     await page.getByRole('button', { name: 'Apply status' }).click();
     await expect(page.getByText(/Local-currency checkout is not switched on yet/)).toBeVisible();
 
+    // One step: change a price and release it from the pop-up.
+    await page.getByRole('button', { name: 'Change Per request for Samoa' }).click();
+    await page.getByLabel('Price (WST)').fill('6');
+    await page.getByLabel('Reason for the change').fill('e2e release now');
+    page.once('dialog', (d) => d.accept());
+    await page.getByRole('button', { name: 'Save and release now' }).click();
+    await expect(page.getByText('Price changed. New purchases use it now.')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Change Per request for Samoa' })).toContainText(
+      '6.00',
+    );
+
     await page.goto('/admin/pricing?tab=history');
     await expect(page.getByRole('cell', { name: 'e2e local price' }).first()).toBeVisible();
     await expect(page.getByRole('cell', { name: 'Released' }).first()).toBeVisible();
