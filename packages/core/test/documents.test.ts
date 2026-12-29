@@ -15,6 +15,7 @@ import {
   canTransition,
   inspectPdf,
   documentSettingsSchema,
+  documentDetailsSchema,
   MemoryStorage,
   AppError,
 } from '../src';
@@ -53,6 +54,32 @@ beforeAll(async () => {
 afterAll(() => close());
 
 describe('upload validation', () => {
+  it('document type is optional: blank is stored as Other, an unknown value is rejected', async () => {
+    for (const documentType of ['', undefined, null]) {
+      const { id } = await createDocumentFromUpload(
+        db,
+        storage,
+        { userId: owner },
+        {
+          workspaceId: ws,
+          title: 'No type',
+          documentType,
+          filename: 'n.pdf',
+          bytes: await makePdf(1),
+        },
+        limits,
+      );
+      const d = await getDocument(db, { userId: owner }, id);
+      expect(d.document.documentType).toBe('other');
+    }
+    expect(documentDetailsSchema.parse({ title: 'T', documentType: 'nda' }).documentType).toBe(
+      'nda',
+    );
+    expect(documentDetailsSchema.safeParse({ title: 'T', documentType: 'will' }).success).toBe(
+      false,
+    );
+  });
+
   it('rejects non-PDF bytes', async () => {
     await expect(inspectPdf(new TextEncoder().encode('hello world'), limits)).rejects.toMatchObject(
       { code: 'invalid' },

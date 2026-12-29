@@ -59,6 +59,28 @@ export interface EditorNav {
 }
 
 /**
+ * "Sign it yourself": replaces Save and continue. `saveThen` saves the fields and, if that worked,
+ * runs `after` (for example, the action that opens checkout or signing).
+ */
+export type FinishRenderer = (args: {
+  saveThen: (after: () => Promise<ActionState | void>) => void;
+  pending: boolean;
+  /** Set until at least one signature or initials field is on the page. */
+  missingSignature: boolean;
+}) => React.ReactNode;
+
+/** The field types offered when you are the only signer. */
+const SELF_SIGN_TYPES: FieldType[] = [
+  'signature',
+  'initials',
+  'date_signed',
+  'name',
+  'email',
+  'text',
+  'checkbox',
+];
+
+/**
  * Default sizes, as a share of the page. They start small so they fit the tight signature lines
  * and blanks on ready-made forms (on a Letter page a signature is about 2.1 x 0.55 in and a line
  * field about 0.24 in tall); senders drag the corner to make a field larger.
@@ -99,6 +121,8 @@ export function FieldEditor({
   recipients,
   initial,
   signatureBlock,
+  selfSign = false,
+  finish,
 }: {
   nav: EditorNav;
   disabled: boolean;
@@ -107,7 +131,12 @@ export function FieldEditor({
   initial: Field[];
   /** The document's signature block format, so the panel can say what a small field shows. */
   signatureBlock?: { format: SignatureDisplayFormat; timeZone: string | null };
+  /** "Sign it yourself": one signer (you), a shorter list of field types, simpler wording. */
+  selfSign?: boolean;
+  /** Replaces the Save buttons with a finishing action (see FinishRenderer). */
+  finish?: FinishRenderer;
 }) {
+  const palette = selfSign ? PALETTE.filter((p) => SELF_SIGN_TYPES.includes(p.type)) : PALETTE;
   const blockFormat = signatureBlock?.format ?? DEFAULT_SIGNATURE_DISPLAY;
   const blockZone = signatureBlock?.timeZone ?? null;
   const router = useRouter();
@@ -376,7 +405,7 @@ export function FieldEditor({
     setDirty(true);
   }
 
-  function save(next?: string) {
+  function save(next?: string, after?: () => Promise<ActionState | void>) {
     for (const f of fields) {
       if (
         (f.type === 'dropdown' || f.type === 'radio') &&
@@ -404,10 +433,13 @@ export function FieldEditor({
           options: options ? options.map((o) => o.trim()).filter(Boolean) : null,
         })),
       );
-      setState(res);
+      setState(after && res?.ok ? null : res);
       if (res?.ok) {
         setDirty(false);
-        if (next) router.push(next);
+        if (after) {
+          const r = await after();
+          if (r && !r.ok) setState(r);
+        } else if (next) router.push(next);
         else router.refresh();
       }
     });
@@ -467,7 +499,23 @@ export function FieldEditor({
     <div className="grid gap-6 lg:grid-cols-[260px_1fr]">
       <aside className="flex flex-col gap-4 lg:sticky lg:top-4 lg:h-fit">
         <div className="rounded-2xl border border-border bg-white p-4 shadow-card">
-          <label className="flex flex-col gap-1 text-sm font-medium text-heading">
+          {selfSign ? (
+            <>
+              <p className="font-display text-lg" id="palette-label">
+                Add to your document
+              </p>
+              <p className="text-xs">
+                Your signature is selected. Click on the page where it goes. Add a date, your name
+                or text the same way.
+              </p>
+            </>
+          ) : null}
+          <label
+            className={cn(
+              'flex flex-col gap-1 text-sm font-medium text-heading',
+              selfSign && 'hidden',
+            )}
+          >
             Placing fields for
             <select
               value={recipientId}
@@ -482,23 +530,27 @@ export function FieldEditor({
               ))}
             </select>
           </label>
-          <span
-            className="mt-2 block h-1.5 rounded-full"
-            style={{ background: colorFor(rIndex(recipientId)).border }}
-            aria-hidden
-          />
-          <p className="mt-4 text-sm font-medium text-heading" id="palette-label">
-            Field type
-          </p>
-          <p className="text-xs">
-            Drag a field onto the page, or choose a type and click where it should go.
-          </p>
+          {selfSign ? null : (
+            <>
+              <span
+                className="mt-2 block h-1.5 rounded-full"
+                style={{ background: colorFor(rIndex(recipientId)).border }}
+                aria-hidden
+              />
+              <p className="mt-4 text-sm font-medium text-heading" id="palette-label">
+                Field type
+              </p>
+              <p className="text-xs">
+                Drag a field onto the page, or choose a type and click where it should go.
+              </p>
+            </>
+          )}
           <div
             role="radiogroup"
             aria-labelledby="palette-label"
             className="mt-2 grid grid-cols-2 gap-2"
           >
-            {PALETTE.map((p) => (
+            {palette.map((p) => (
               <button
                 key={p.type}
                 type="button"
@@ -525,6 +577,16 @@ export function FieldEditor({
           </div>
         </div>
 
+        {selfSign && finish && !disabled ? (
+          <div className="rounded-2xl border border-border bg-white p-4 shadow-card">
+            {finish({
+              saveThen: (after) => save(undefined, after),
+              pending,
+              missingSignature: missingSignature.length > 0,
+            })}
+            <FormStatus state={state} />
+          </div>
+        ) : null}
         {sel ? (
           <div className="rounded-2xl border border-border bg-white p-4 shadow-card">
             <p className="font-display text-lg">{meta(sel.type).label}</p>
@@ -532,7 +594,9 @@ export function FieldEditor({
               Page {sel.page}. Use arrow keys to nudge (Shift for larger steps).
             </p>
             <fieldset disabled={disabled} className="mt-3 flex flex-col gap-3 text-sm">
-              <label className="flex flex-col gap-1 font-medium text-heading">
+              <label
+                className={cn('flex flex-col gap-1 font-medium text-heading', selfSign && 'hidden')}
+              >
                 Assigned to
                 <select
                   value={sel.recipientId}
@@ -620,7 +684,7 @@ export function FieldEditor({
           <p className="font-medium text-heading">
             {fields.length} {fields.length === 1 ? 'field' : 'fields'} placed
           </p>
-          <ul className="mt-2 flex flex-col gap-1">
+          <ul className={cn('mt-2 flex flex-col gap-1', selfSign && 'hidden')}>
             {recipients.map((r) => (
               <li key={r.id} className="flex items-center gap-2">
                 <span
@@ -641,7 +705,9 @@ export function FieldEditor({
       <div className="min-w-0">
         {missingSignature.length ? (
           <Alert tone="warning" className="mb-4">
-            Add a signature field for {missingSignature.map((r) => r.name).join(', ')}.
+            {selfSign
+              ? 'Click on the page where your signature goes.'
+              : `Add a signature field for ${missingSignature.map((r) => r.name).join(', ')}.`}
           </Alert>
         ) : null}
         {pageCount === 0 ? (
@@ -725,7 +791,7 @@ export function FieldEditor({
           />
         </div>
         <div className="mt-4 flex flex-col gap-3">
-          <FormStatus state={state} />
+          {selfSign && finish && !disabled ? null : <FormStatus state={state} />}
           <div className="flex flex-wrap justify-between gap-2">
             <Link href={nav.backHref} className={buttonClass('ghost')}>
               Back
@@ -734,6 +800,10 @@ export function FieldEditor({
               <Link href={nav.nextHref} className={buttonClass('primary')}>
                 {nav.nextLabel}
               </Link>
+            ) : finish ? (
+              <Button type="button" variant="secondary" onClick={() => save()} loading={pending}>
+                Save for later
+              </Button>
             ) : (
               <span className="flex gap-2">
                 <Button type="button" variant="secondary" onClick={() => save()} loading={pending}>

@@ -1,6 +1,6 @@
 import 'server-only';
 import { notFound, redirect } from 'next/navigation';
-import { getDocument, getRequestsForDocument, AppError } from '@st/core';
+import { getDocument, getRequestsForDocument, isSelfSignRecipients, AppError } from '@st/core';
 import { db } from './db';
 import { requireWorkspace } from './session';
 
@@ -13,7 +13,9 @@ export async function loadPreparation(id: string) {
     if (latest && !['declined', 'expired', 'cancelled'].includes(latest.request.status)) {
       redirect(`/app/documents/${id}`);
     }
-    return { ...ctx, ...data, previousRequest: latest ?? null };
+    // "Sign it yourself": the only recipient is you, so the short upload, place, sign path applies.
+    const selfSign = isSelfSignRecipients(data.recipients, ctx.user.email);
+    return { ...ctx, ...data, previousRequest: latest ?? null, selfSign };
   } catch (err) {
     if (err instanceof AppError && err.code === 'not_found') notFound();
     throw err;

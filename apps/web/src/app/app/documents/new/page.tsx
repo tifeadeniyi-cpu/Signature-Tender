@@ -34,11 +34,11 @@ export default async function NewDocumentPage({
         title={selfSign ? 'Sign a document yourself' : 'New document'}
         description={
           selfSign
-            ? `Upload a PDF, place your signature and sign it now. ${await selfSignPriceLabel()} per document, with a Certificate of Completion. Nobody else is involved.`
+            ? `Upload a PDF, click where your signature goes, and sign. ${await selfSignPriceLabel()} per document, with a Certificate of Completion. Nobody else is involved.`
             : "Upload a PDF. You'll add signers and place fields next."
         }
       />
-      <Stepper current="document" />
+      <Stepper current="document" selfSign={selfSign} />
       <UploadForm
         maxMb={maxMb}
         types={DOCUMENT_TYPES.map((t) => ({ value: t.value, label: t.label }))}

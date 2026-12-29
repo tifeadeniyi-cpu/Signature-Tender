@@ -11,12 +11,28 @@ export const STEPS = [
 ] as const;
 export type StepKey = (typeof STEPS)[number]['key'];
 
-export function Stepper({ current, documentId }: { current: StepKey; documentId?: string }) {
-  const idx = STEPS.findIndex((s) => s.key === current);
+/** "Sign it yourself" has no signers, settings or review: upload, place your signature, sign. */
+const SELF_STEPS: readonly { key: string; label: string; link: boolean }[] = [
+  { key: 'document', label: 'Upload', link: true },
+  { key: 'fields', label: 'Place your signature', link: true },
+  { key: 'sign', label: 'Sign', link: false },
+];
+
+export function Stepper({
+  current,
+  documentId,
+  selfSign = false,
+}: {
+  current: StepKey;
+  documentId?: string;
+  selfSign?: boolean;
+}) {
+  const steps = selfSign ? SELF_STEPS : STEPS.map((s) => ({ ...s, link: true }));
+  const idx = steps.findIndex((s) => s.key === current);
   return (
     <nav aria-label="Preparation steps" className="mb-6 overflow-x-auto">
       <ol className="flex min-w-max items-center gap-2">
-        {STEPS.map((s, i) => {
+        {steps.map((s, i) => {
           const done = i < idx;
           const active = i === idx;
           const inner = (
@@ -41,7 +57,7 @@ export function Stepper({ current, documentId }: { current: StepKey; documentId?
           );
           return (
             <li key={s.key} className="flex items-center gap-2">
-              {documentId ? (
+              {documentId && s.link ? (
                 <Link
                   href={`/app/documents/${documentId}/prepare/${s.key}`}
                   aria-current={active ? 'step' : undefined}
@@ -57,7 +73,7 @@ export function Stepper({ current, documentId }: { current: StepKey; documentId?
                   {inner}
                 </span>
               )}
-              {i < STEPS.length - 1 ? (
+              {i < steps.length - 1 ? (
                 <span className="h-px w-6 bg-border sm:w-10" aria-hidden />
               ) : null}
             </li>

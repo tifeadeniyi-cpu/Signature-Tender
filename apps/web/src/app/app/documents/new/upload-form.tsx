@@ -16,14 +16,14 @@ export function UploadForm({
 }: {
   maxMb: number;
   types: { value: string; label: string }[];
-  /** "Sign it yourself": adds you as the only signer and goes straight to placing fields. */
+  /** "Sign it yourself": adds you as the only signer and goes straight to placing your signature. */
   selfSign?: boolean;
 }) {
   const router = useRouter();
   const input = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
   const [title, setTitle] = useState('');
-  const [documentType, setDocumentType] = useState('');
+  const [documentType, setDocumentType] = useState('other');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [drag, setDrag] = useState(false);
@@ -42,13 +42,12 @@ export function UploadForm({
     e.preventDefault();
     if (!file) return setError('Choose a PDF to upload.');
     if (!title.trim()) return setError('Document name is required.');
-    if (!documentType) return setError('Choose a document type.');
     setBusy(true);
     setError(null);
     try {
       const res = await sendUpload('/api/documents', file, {
         title,
-        documentType,
+        documentType: documentType || 'other',
         ...(selfSign ? { selfSign: '1' } : {}),
       });
       const body = (await res.json().catch(() => ({}))) as { id?: string; error?: string };
@@ -114,7 +113,7 @@ export function UploadForm({
             onChange={(e) => choose(e.target.files?.[0])}
           />
         </div>
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className={cn('grid gap-4', !selfSign && 'sm:grid-cols-2')}>
           <TextField
             label="Document name"
             required
@@ -122,23 +121,25 @@ export function UploadForm({
             maxLength={200}
             onChange={(e) => setTitle(e.target.value)}
           />
-          <SelectField
-            label="Document type"
-            value={documentType}
-            onChange={(e) => setDocumentType(e.target.value)}
-          >
-            <option value="">Select type</option>
-            {types.map((t) => (
-              <option key={t.value} value={t.value}>
-                {t.label}
-              </option>
-            ))}
-          </SelectField>
+          {/* Optional, and left out of "Sign it yourself" entirely (recorded as Other). */}
+          {selfSign ? null : (
+            <SelectField
+              label="Document type (optional)"
+              value={documentType}
+              onChange={(e) => setDocumentType(e.target.value)}
+            >
+              {types.map((t) => (
+                <option key={t.value} value={t.value}>
+                  {t.label}
+                </option>
+              ))}
+            </SelectField>
+          )}
         </div>
         {error ? <Alert tone="error">{error}</Alert> : null}
         <div className="flex justify-end">
           <Button type="submit" loading={busy}>
-            Upload and continue
+            {selfSign ? 'Upload and sign' : 'Upload and continue'}
           </Button>
         </div>
       </form>
