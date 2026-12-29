@@ -469,7 +469,11 @@ describe('dashboard and subscriptions', () => {
       insert into app_config (key, value, description) values (${CREDIT_SETTINGS_KEY},
         ${JSON.stringify({ planAllowances: { dc_test_plan: 999 } })}::jsonb, 'test')
       on conflict (key) do update set value = excluded.value`);
-    // Allowances are granted only once approved for the credit rate in force.
+    // Allowances are granted only once approved for the credit rate in force. The migrations
+    // approve the live rate, so clear that first (other test files may or may not have run).
+    await ownerDb.db.execute(sql`
+      insert into app_config (key, value, description) values (${PRICING_APPROVALS_KEY}, '{}'::jsonb, 'test')
+      on conflict (key) do update set value = excluded.value`);
     const pending = await withBillingSystem(db, (tx) =>
       grantSubscriptionAllowance(tx, {
         workspaceId: ws,
