@@ -39,14 +39,13 @@ async function prepareSelfSign(page: Page, filename: string) {
     mimeType: 'application/pdf',
     buffer: await makePdf(filename),
   });
-  await page.getByLabel('Document type').selectOption('agreement');
-  await page.getByRole('button', { name: 'Upload and continue' }).click();
-  // No signers step: you are the only signer.
+  // No document type to choose (it is recorded as Other).
+  await expect(page.getByLabel(/Document type/)).toHaveCount(0);
+  await page.getByRole('button', { name: 'Upload and sign' }).click();
+  // No signers, settings or review steps: place your signature and sign from the same page.
   await expect(page).toHaveURL(/fields$/);
+  await expect(page.getByRole('button', { name: 'Sign a test copy' })).toBeDisabled();
   await page.getByRole('img', { name: 'Page 1 of 1' }).click({ position: { x: 200, y: 500 } });
-  await page.getByRole('button', { name: 'Save and continue' }).click();
-  await page.getByRole('button', { name: 'Save and continue' }).click();
-  await expect(page).toHaveURL(/review$/);
 }
 
 test('sign it yourself: no signers step, no email, straight to signing', async ({ page }) => {
@@ -54,7 +53,7 @@ test('sign it yourself: no signers step, no email, straight to signing', async (
   const email = await signUpWithWorkspace(page, 'Sol Self', 'Solo Works');
   await prepareSelfSign(page, 'My Lease.pdf');
   await page.getByRole('checkbox', { name: /This document is not one of these/ }).check();
-  await page.getByRole('button', { name: 'Sign a test copy now' }).click();
+  await page.getByRole('button', { name: 'Sign a test copy' }).click();
   await expect(page).toHaveURL(/\/sign\/[A-Za-z0-9_-]{43}$/);
   await signHere(page);
   // Nobody was emailed a signing link, including you.

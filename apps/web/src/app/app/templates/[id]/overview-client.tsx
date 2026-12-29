@@ -63,8 +63,12 @@ export function DetailsForm({
             </select>
           </label>
           <label className={label}>
-            Document type
-            <select name="documentType" defaultValue={initial.documentType} className={input}>
+            Document type (optional)
+            <select
+              name="documentType"
+              defaultValue={initial.documentType || 'other'}
+              className={input}
+            >
               {types.map((t) => (
                 <option key={t.value} value={t.value}>
                   {t.label}
