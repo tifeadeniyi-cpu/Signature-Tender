@@ -42,15 +42,12 @@ async function paidSelfSign(page: Page) {
     mimeType: 'application/pdf',
     buffer: await makePdf('Lease'),
   });
-  await page.getByLabel('Document type').selectOption('agreement');
-  await page.getByRole('button', { name: 'Upload and continue' }).click();
+  await page.getByRole('button', { name: 'Upload and sign' }).click();
+  // Place your signature and pay from the same page: no settings or review steps.
   await expect(page).toHaveURL(/fields$/);
   await page.getByRole('img', { name: 'Page 1 of 1' }).click({ position: { x: 200, y: 500 } });
-  await page.getByRole('button', { name: 'Save and continue' }).click();
-  await page.getByRole('button', { name: 'Save and continue' }).click();
-  await expect(page).toHaveURL(/review$/);
   await page.getByRole('checkbox', { name: /This document is not one of these/ }).check();
-  await page.getByRole('button', { name: 'Pay and sign now' }).click();
+  await page.getByRole('button', { name: /^Pay .+ and sign$/ }).click();
   await page.getByRole('button', { name: 'Pay' }).click();
   await expect(page).toHaveURL(/\/sign\/[A-Za-z0-9_-]{43}$/, { timeout: 30_000 });
 }

@@ -10,7 +10,7 @@ async function makePdf() {
   return Buffer.from(await doc.save());
 }
 
-test('sender picks the signature block, small fields are flagged, and the seal opens its details', async ({
+test('sender picks the signature block, small fields can be enlarged, and the seal opens its details', async ({
   page,
   browser,
 }) => {
@@ -32,22 +32,20 @@ test('sender picks the signature block, small fields are flagged, and the seal o
   await page.getByRole('button', { name: 'Save and continue' }).click();
   await expect(page).toHaveURL(/fields$/);
 
-  // The default signature field is big enough for the full block: no warning.
+  // The default signature field starts small, to fit ready-made forms. There is no warning on the
+  // field; the panel calmly says a shorter block is shown and offers to make it larger.
   const canvas = page.getByRole('img', { name: 'Page 1 of 1' });
   await canvas.click({ position: { x: 150, y: 450 } });
   const sigField = page.getByRole('button', { name: /Signature field for Alex Morgan/ });
   await expect(sigField).toBeVisible();
-  await expect(page.getByLabel('Field is too small for the full signature block')).toHaveCount(0);
-  // Shrink it with the keyboard-free resize handle: drag the corner up and left.
-  const box = (await sigField.boundingBox())!;
-  await page.mouse.move(box.x + box.width - 2, box.y + box.height - 2);
-  await page.mouse.down();
-  await page.mouse.move(box.x + box.width * 0.45, box.y + box.height * 0.45, { steps: 5 });
-  await page.mouse.up();
+  const before = (await sigField.boundingBox())!;
+  const note = page.getByRole('note', { name: 'Signature block size' });
   await sigField.focus();
-  await expect(page.getByLabel('Field is too small for the full signature block')).toBeVisible();
-  await page.getByRole('button', { name: 'Enlarge field to fit' }).click();
-  await expect(page.getByLabel('Field is too small for the full signature block')).toHaveCount(0);
+  await expect(note).toBeVisible();
+  await page.getByRole('button', { name: 'Make field larger' }).click();
+  await expect(note).toHaveCount(0);
+  const after = (await sigField.boundingBox())!;
+  expect(after.height).toBeGreaterThan(before.height);
   await page.getByRole('button', { name: 'Save and continue' }).click();
 
   // Settings: option D is the default; pick the time zone shown on the document.

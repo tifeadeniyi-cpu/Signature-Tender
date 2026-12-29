@@ -39,7 +39,6 @@ export function NewTemplateForm({
     if (!file) return setError('Choose a PDF to upload.');
     if (!title.trim()) return setError('Template name is required.');
     if (!form.get('category')) return setError('Choose a category.');
-    if (!form.get('documentType')) return setError('Choose a document type.');
     setBusy(true);
     setError(null);
     try {
@@ -47,7 +46,7 @@ export function NewTemplateForm({
         title,
         description: String(form.get('description') ?? ''),
         category: String(form.get('category')),
-        documentType: String(form.get('documentType')),
+        documentType: String(form.get('documentType') ?? '') || 'other',
         shared: form.get('shared') === 'on' ? 'true' : 'false',
       });
       const body = (await res.json().catch(() => ({}))) as { id?: string; error?: string };
@@ -93,8 +92,7 @@ export function NewTemplateForm({
               </option>
             ))}
           </SelectField>
-          <SelectField label="Document type" name="documentType" defaultValue="">
-            <option value="">Select type</option>
+          <SelectField label="Document type (optional)" name="documentType" defaultValue="other">
             {types.map((t) => (
               <option key={t.value} value={t.value}>
                 {t.label}

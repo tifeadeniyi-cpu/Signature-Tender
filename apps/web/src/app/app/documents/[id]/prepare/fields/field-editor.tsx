@@ -16,7 +16,6 @@ import {
   Trash2,
   Copy,
   X,
-  TriangleAlert,
 } from 'lucide-react';
 import type { FieldType } from '@st/core';
 import {
@@ -59,17 +58,44 @@ export interface EditorNav {
   nextLabel: string;
 }
 
+/**
+ * "Sign it yourself": replaces Save and continue. `saveThen` saves the fields and, if that worked,
+ * runs `after` (for example, the action that opens checkout or signing).
+ */
+export type FinishRenderer = (args: {
+  saveThen: (after: () => Promise<ActionState | void>) => void;
+  pending: boolean;
+  /** Set until at least one signature or initials field is on the page. */
+  missingSignature: boolean;
+}) => React.ReactNode;
+
+/** The field types offered when you are the only signer. */
+const SELF_SIGN_TYPES: FieldType[] = [
+  'signature',
+  'initials',
+  'date_signed',
+  'name',
+  'email',
+  'text',
+  'checkbox',
+];
+
+/**
+ * Default sizes, as a share of the page. They start small so they fit the tight signature lines
+ * and blanks on ready-made forms (on a Letter page a signature is about 2.1 x 0.55 in and a line
+ * field about 0.24 in tall); senders drag the corner to make a field larger.
+ */
 const PALETTE: { type: FieldType; label: string; Icon: typeof Type; w: number; h: number }[] = [
-  { type: 'signature', label: 'Signature', Icon: Signature, w: 0.32, h: 0.09 },
-  { type: 'initials', label: 'Initials', Icon: Type, w: 0.1, h: 0.05 },
-  { type: 'date_signed', label: 'Date signed', Icon: CalendarDays, w: 0.18, h: 0.035 },
-  { type: 'name', label: 'Name', Icon: UserRound, w: 0.24, h: 0.035 },
-  { type: 'email', label: 'Email', Icon: Mail, w: 0.26, h: 0.035 },
-  { type: 'text', label: 'Text', Icon: TextCursorInput, w: 0.24, h: 0.035 },
-  { type: 'number', label: 'Number', Icon: Hash, w: 0.14, h: 0.035 },
-  { type: 'checkbox', label: 'Checkbox', Icon: SquareCheck, w: 0.03, h: 0.023 },
-  { type: 'dropdown', label: 'Dropdown', Icon: ChevronDown, w: 0.22, h: 0.035 },
-  { type: 'radio', label: 'Radio group', Icon: CircleDot, w: 0.18, h: 0.06 },
+  { type: 'signature', label: 'Signature', Icon: Signature, w: 0.25, h: 0.05 },
+  { type: 'initials', label: 'Initials', Icon: Type, w: 0.08, h: 0.035 },
+  { type: 'date_signed', label: 'Date signed', Icon: CalendarDays, w: 0.14, h: 0.022 },
+  { type: 'name', label: 'Name', Icon: UserRound, w: 0.2, h: 0.022 },
+  { type: 'email', label: 'Email', Icon: Mail, w: 0.22, h: 0.022 },
+  { type: 'text', label: 'Text', Icon: TextCursorInput, w: 0.2, h: 0.022 },
+  { type: 'number', label: 'Number', Icon: Hash, w: 0.1, h: 0.022 },
+  { type: 'checkbox', label: 'Checkbox', Icon: SquareCheck, w: 0.022, h: 0.017 },
+  { type: 'dropdown', label: 'Dropdown', Icon: ChevronDown, w: 0.18, h: 0.022 },
+  { type: 'radio', label: 'Radio group', Icon: CircleDot, w: 0.15, h: 0.045 },
 ];
 const meta = (t: FieldType) => PALETTE.find((p) => p.type === t)!;
 const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
@@ -95,15 +121,22 @@ export function FieldEditor({
   recipients,
   initial,
   signatureBlock,
+  selfSign = false,
+  finish,
 }: {
   nav: EditorNav;
   disabled: boolean;
   pageCount: number;
   recipients: Recipient[];
   initial: Field[];
-  /** The document's signature block format, so small signature fields can be flagged. */
+  /** The document's signature block format, so the panel can say what a small field shows. */
   signatureBlock?: { format: SignatureDisplayFormat; timeZone: string | null };
+  /** "Sign it yourself": one signer (you), a shorter list of field types, simpler wording. */
+  selfSign?: boolean;
+  /** Replaces the Save buttons with a finishing action (see FinishRenderer). */
+  finish?: FinishRenderer;
 }) {
+  const palette = selfSign ? PALETTE.filter((p) => SELF_SIGN_TYPES.includes(p.type)) : PALETTE;
   const blockFormat = signatureBlock?.format ?? DEFAULT_SIGNATURE_DISPLAY;
   const blockZone = signatureBlock?.timeZone ?? null;
   const router = useRouter();
@@ -114,6 +147,17 @@ export function FieldEditor({
   const [dirty, setDirty] = useState(false);
   const [state, setState] = useState<ActionState>(null);
   const [pending, start] = useTransition();
+  /** Page sizes in PDF points, reported by the viewer, for the signature block note. */
+  const [pagePoints, setPagePoints] = useState<Record<number, { width: number; height: number }>>(
+    {},
+  );
+  const onPageSize = useCallback((page: number, pts: { width: number; height: number }) => {
+    setPagePoints((all) =>
+      all[page]?.width === pts.width && all[page]?.height === pts.height
+        ? all
+        : { ...all, [page]: pts },
+    );
+  }, []);
   const drag = useRef<{
     id: string;
     mode: 'move' | 'resize';
@@ -361,7 +405,7 @@ export function FieldEditor({
     setDirty(true);
   }
 
-  function save(next?: string) {
+  function save(next?: string, after?: () => Promise<ActionState | void>) {
     for (const f of fields) {
       if (
         (f.type === 'dropdown' || f.type === 'radio') &&
@@ -389,10 +433,13 @@ export function FieldEditor({
           options: options ? options.map((o) => o.trim()).filter(Boolean) : null,
         })),
       );
-      setState(res);
+      setState(after && res?.ok ? null : res);
       if (res?.ok) {
         setDirty(false);
-        if (next) router.push(next);
+        if (after) {
+          const r = await after();
+          if (r && !r.ok) setState(r);
+        } else if (next) router.push(next);
         else router.refresh();
       }
     });
@@ -404,6 +451,43 @@ export function FieldEditor({
   };
 
   const sel = fields.find((f) => f.id === selected) ?? null;
+  // A small signature field still works: it shows a shorter block and the full signing details
+  // stay in the certificate. Say so calmly in the panel and offer a one-click enlarge.
+  const selPts = sel ? pagePoints[sel.page] : undefined;
+  const blockFor = (f: Field) => {
+    const signer = recipients.find((r) => r.id === f.recipientId);
+    return { name: signer?.name ?? 'Signer', role: roleLabel(signer?.role ?? 'signer') };
+  };
+  const selBlock =
+    sel && sel.type === 'signature' && selPts
+      ? layoutSignatureBlock({
+          width: sel.width * selPts.width,
+          height: sel.height * selPts.height,
+          format: blockFormat,
+          name: blockFor(sel).name,
+          role: blockFor(sel).role,
+          timestamp: { state: 'pending', timeZone: blockZone },
+        })
+      : null;
+  function enlargeToFit(f: Field) {
+    const pts = pagePoints[f.page];
+    if (!pts) return;
+    const b = blockFor(f);
+    const want = recommendedFieldSize({
+      format: blockFormat,
+      name: b.name,
+      role: b.role,
+      timeZone: blockZone,
+    });
+    const width = round(clamp(Math.max(f.width, want.width / pts.width), 0.02, 1));
+    const height = round(clamp(Math.max(f.height, want.height / pts.height), 0.015, 1));
+    change(f.id, {
+      width,
+      height,
+      x: round(clamp(f.x, 0, 1 - width)),
+      y: round(clamp(f.y, 0, 1 - height)),
+    });
+  }
   const missingSignature = recipients.filter(
     (r) =>
       !fields.some(
@@ -415,7 +499,23 @@ export function FieldEditor({
     <div className="grid gap-6 lg:grid-cols-[260px_1fr]">
       <aside className="flex flex-col gap-4 lg:sticky lg:top-4 lg:h-fit">
         <div className="rounded-2xl border border-border bg-white p-4 shadow-card">
-          <label className="flex flex-col gap-1 text-sm font-medium text-heading">
+          {selfSign ? (
+            <>
+              <p className="font-display text-lg" id="palette-label">
+                Add to your document
+              </p>
+              <p className="text-xs">
+                Your signature is selected. Click on the page where it goes. Add a date, your name
+                or text the same way.
+              </p>
+            </>
+          ) : null}
+          <label
+            className={cn(
+              'flex flex-col gap-1 text-sm font-medium text-heading',
+              selfSign && 'hidden',
+            )}
+          >
             Placing fields for
             <select
               value={recipientId}
@@ -430,23 +530,27 @@ export function FieldEditor({
               ))}
             </select>
           </label>
-          <span
-            className="mt-2 block h-1.5 rounded-full"
-            style={{ background: colorFor(rIndex(recipientId)).border }}
-            aria-hidden
-          />
-          <p className="mt-4 text-sm font-medium text-heading" id="palette-label">
-            Field type
-          </p>
-          <p className="text-xs">
-            Drag a field onto the page, or choose a type and click where it should go.
-          </p>
+          {selfSign ? null : (
+            <>
+              <span
+                className="mt-2 block h-1.5 rounded-full"
+                style={{ background: colorFor(rIndex(recipientId)).border }}
+                aria-hidden
+              />
+              <p className="mt-4 text-sm font-medium text-heading" id="palette-label">
+                Field type
+              </p>
+              <p className="text-xs">
+                Drag a field onto the page, or choose a type and click where it should go.
+              </p>
+            </>
+          )}
           <div
             role="radiogroup"
             aria-labelledby="palette-label"
             className="mt-2 grid grid-cols-2 gap-2"
           >
-            {PALETTE.map((p) => (
+            {palette.map((p) => (
               <button
                 key={p.type}
                 type="button"
@@ -473,6 +577,16 @@ export function FieldEditor({
           </div>
         </div>
 
+        {selfSign && finish && !disabled ? (
+          <div className="rounded-2xl border border-border bg-white p-4 shadow-card">
+            {finish({
+              saveThen: (after) => save(undefined, after),
+              pending,
+              missingSignature: missingSignature.length > 0,
+            })}
+            <FormStatus state={state} />
+          </div>
+        ) : null}
         {sel ? (
           <div className="rounded-2xl border border-border bg-white p-4 shadow-card">
             <p className="font-display text-lg">{meta(sel.type).label}</p>
@@ -480,7 +594,9 @@ export function FieldEditor({
               Page {sel.page}. Use arrow keys to nudge (Shift for larger steps).
             </p>
             <fieldset disabled={disabled} className="mt-3 flex flex-col gap-3 text-sm">
-              <label className="flex flex-col gap-1 font-medium text-heading">
+              <label
+                className={cn('flex flex-col gap-1 font-medium text-heading', selfSign && 'hidden')}
+              >
                 Assigned to
                 <select
                   value={sel.recipientId}
@@ -527,6 +643,31 @@ export function FieldEditor({
                 />
                 Required
               </label>
+              {selBlock && !selBlock.fits ? (
+                <div
+                  role="note"
+                  aria-label="Signature block size"
+                  className="flex flex-col gap-1.5 rounded-lg bg-primary-surface p-2 text-xs text-slate-text"
+                >
+                  <span>
+                    This box shows the{' '}
+                    {selBlock.format === 'signature' ? 'signature only' : 'signature and name'}. The
+                    full signing details are always in the certificate.
+                  </span>
+                  <span>
+                    For &ldquo;{SIGNATURE_DISPLAY_LABELS[blockFormat]}&rdquo; on the page, make the
+                    field larger.
+                  </span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => enlargeToFit(sel)}
+                  >
+                    Make field larger
+                  </Button>
+                </div>
+              ) : null}
               <div className="flex gap-2">
                 <Button type="button" size="sm" variant="secondary" onClick={() => duplicate(sel)}>
                   <Copy className="size-4" aria-hidden /> Duplicate
@@ -543,7 +684,7 @@ export function FieldEditor({
           <p className="font-medium text-heading">
             {fields.length} {fields.length === 1 ? 'field' : 'fields'} placed
           </p>
-          <ul className="mt-2 flex flex-col gap-1">
+          <ul className={cn('mt-2 flex flex-col gap-1', selfSign && 'hidden')}>
             {recipients.map((r) => (
               <li key={r.id} className="flex items-center gap-2">
                 <span
@@ -564,7 +705,9 @@ export function FieldEditor({
       <div className="min-w-0">
         {missingSignature.length ? (
           <Alert tone="warning" className="mb-4">
-            Add a signature field for {missingSignature.map((r) => r.name).join(', ')}.
+            {selfSign
+              ? 'Click on the page where your signature goes.'
+              : `Add a signature field for ${missingSignature.map((r) => r.name).join(', ')}.`}
           </Alert>
         ) : null}
         {pageCount === 0 ? (
@@ -579,45 +722,14 @@ export function FieldEditor({
           <PdfPages
             src={nav.fileSrc}
             onPageClick={(page, x, y) => place(page, x, y)}
-            overlay={(page, size, points) =>
+            onPageSize={onPageSize}
+            overlay={(page, size) =>
               fields
                 .filter((f) => f.page === page)
                 .map((f) => {
                   const c = colorFor(rIndex(f.recipientId));
                   const m = meta(f.type);
                   const active = f.id === selected;
-                  const signer = recipients.find((r) => r.id === f.recipientId);
-                  // Small signature fields get a shorter block; tell the sender and offer to enlarge.
-                  const tooSmall =
-                    f.type === 'signature' &&
-                    !layoutSignatureBlock({
-                      width: f.width * points.width,
-                      height: f.height * points.height,
-                      format: blockFormat,
-                      name: signer?.name ?? 'Signer',
-                      role: roleLabel(signer?.role ?? 'signer'),
-                      timestamp: { state: 'pending', timeZone: blockZone },
-                    }).fits;
-                  const enlarge = () => {
-                    const want = recommendedFieldSize({
-                      format: blockFormat,
-                      name: signer?.name ?? 'Signer',
-                      role: roleLabel(signer?.role ?? 'signer'),
-                      timeZone: blockZone,
-                    });
-                    const width = round(
-                      clamp(Math.max(f.width, want.width / points.width), 0.02, 1),
-                    );
-                    const height = round(
-                      clamp(Math.max(f.height, want.height / points.height), 0.015, 1),
-                    );
-                    change(f.id, {
-                      width,
-                      height,
-                      x: round(clamp(f.x, 0, 1 - width)),
-                      y: round(clamp(f.y, 0, 1 - height)),
-                    });
-                  };
                   return (
                     <div
                       key={f.id}
@@ -648,36 +760,6 @@ export function FieldEditor({
                       <m.Icon className="size-3 shrink-0" aria-hidden />
                       <span className="min-w-0 truncate">{f.label || m.label}</span>
                       {f.required ? <span aria-hidden>*</span> : null}
-                      {tooSmall ? (
-                        <TriangleAlert
-                          className="ml-auto size-3.5 shrink-0 text-warning"
-                          aria-label="Field is too small for the full signature block"
-                        />
-                      ) : null}
-                      {tooSmall && active ? (
-                        <span
-                          role="status"
-                          onPointerDown={(e) => e.stopPropagation()}
-                          className="absolute left-0 top-full z-20 mt-1 flex w-64 flex-col gap-1.5 rounded-lg border border-border bg-white p-2 text-[11px] font-normal text-heading shadow-card"
-                        >
-                          This field is too small for &ldquo;{SIGNATURE_DISPLAY_LABELS[blockFormat]}
-                          &rdquo;. A shorter block will be used and the full signing details stay in
-                          the certificate.
-                          {!disabled ? (
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="secondary"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                enlarge();
-                              }}
-                            >
-                              Enlarge field to fit
-                            </Button>
-                          ) : null}
-                        </span>
-                      ) : null}
                       {active && !disabled ? (
                         <button
                           type="button"
@@ -709,7 +791,7 @@ export function FieldEditor({
           />
         </div>
         <div className="mt-4 flex flex-col gap-3">
-          <FormStatus state={state} />
+          {selfSign && finish && !disabled ? null : <FormStatus state={state} />}
           <div className="flex flex-wrap justify-between gap-2">
             <Link href={nav.backHref} className={buttonClass('ghost')}>
               Back
@@ -718,6 +800,10 @@ export function FieldEditor({
               <Link href={nav.nextHref} className={buttonClass('primary')}>
                 {nav.nextLabel}
               </Link>
+            ) : finish ? (
+              <Button type="button" variant="secondary" onClick={() => save()} loading={pending}>
+                Save for later
+              </Button>
             ) : (
               <span className="flex gap-2">
                 <Button type="button" variant="secondary" onClick={() => save()} loading={pending}>

@@ -24,6 +24,16 @@ import { DOCUMENT_TYPES } from './document-types';
 export { DOCUMENT_TYPES };
 const documentTypeValues = DOCUMENT_TYPES.map((d) => d.value) as [string, ...string[]];
 
+/**
+ * Document type is optional everywhere: left blank, it is recorded as "Other". An unknown value is
+ * still rejected so a typo is not silently stored.
+ */
+export const optionalDocumentType = z.preprocess(
+  (v) =>
+    v === undefined || v === null || (typeof v === 'string' && v.trim() === '') ? 'other' : v,
+  z.enum(documentTypeValues, { message: 'Choose a document type from the list' }),
+);
+
 export const RECIPIENT_ROLES: {
   value: RecipientRole;
   label: string;
@@ -73,7 +83,7 @@ export function canTransition(from: DocumentStatus, to: DocumentStatus): boolean
 
 export const documentDetailsSchema = z.object({
   title: z.string().trim().min(1, 'Document name is required').max(200),
-  documentType: z.enum(documentTypeValues, { message: 'Choose a document type' }),
+  documentType: optionalDocumentType,
 });
 
 export const documentSettingsSchema = z.object({
@@ -226,7 +236,8 @@ export async function createDocumentFromUpload(
   input: {
     workspaceId: string;
     title: string;
-    documentType: string;
+    /** Optional: blank is stored as "other". */
+    documentType?: string | null;
     filename: string;
     bytes: Uint8Array;
   },

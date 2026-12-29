@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { redirect } from 'next/navigation';
 import { CircleCheck, CircleAlert, Pencil } from 'lucide-react';
 import {
   getSpecializedNotice,
@@ -33,6 +34,8 @@ const fmt = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeZone: 'U
 export default async function ReviewStep({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const data = await loadPreparation(id);
+  // "Sign it yourself" signs from the page where you place your signature; there is no review.
+  if (data.selfSign) redirect(`/app/documents/${id}/prepare/fields`);
   const { document: doc, file, recipients, fields } = data;
   const s = doc.settings;
   const issues = checkReadiness({ file, recipients, fields, settings: s });

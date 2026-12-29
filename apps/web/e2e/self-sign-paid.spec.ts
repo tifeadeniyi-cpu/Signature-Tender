@@ -52,14 +52,13 @@ async function prepareSelfSign(page: Page, filename: string) {
     mimeType: 'application/pdf',
     buffer: await makePdf(filename),
   });
-  await page.getByLabel('Document type').selectOption('agreement');
-  await page.getByRole('button', { name: 'Upload and continue' }).click();
-  // No signers step: you are the only signer.
+  // No document type to choose (it is recorded as Other).
+  await expect(page.getByLabel(/Document type/)).toHaveCount(0);
+  await page.getByRole('button', { name: 'Upload and sign' }).click();
+  // No signers, settings or review steps: place your signature and sign from the same page.
   await expect(page).toHaveURL(/fields$/);
+  await expect(page.getByRole('button', { name: 'Pay $0.99 and sign' })).toBeDisabled();
   await page.getByRole('img', { name: 'Page 1 of 1' }).click({ position: { x: 200, y: 500 } });
-  await page.getByRole('button', { name: 'Save and continue' }).click();
-  await page.getByRole('button', { name: 'Save and continue' }).click();
-  await expect(page).toHaveURL(/review$/);
 }
 
 test('sign it yourself: pay $0.99, then sign at once without using a credit', async ({ page }) => {
@@ -68,7 +67,7 @@ test('sign it yourself: pay $0.99, then sign at once without using a credit', as
   await prepareSelfSign(page, 'Car Bill of Sale.pdf');
   await expect(page.getByText(/\$0\.99 for this document, paid at checkout/)).toBeVisible();
   await page.getByRole('checkbox', { name: /This document is not one of these/ }).check();
-  await page.getByRole('button', { name: 'Pay and sign now' }).click();
+  await page.getByRole('button', { name: 'Pay $0.99 and sign' }).click();
   await expect(page.getByText('Signature Tender: sign it yourself: 0.99 USD')).toBeVisible();
   await page.getByRole('button', { name: 'Pay' }).click();
   // The return page waits for the webhook, then opens signing.

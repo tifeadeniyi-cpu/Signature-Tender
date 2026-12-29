@@ -13,6 +13,7 @@ export function DetailsForm({
   types,
   disabled,
   nextHref,
+  nextLabel = 'Next: Signers',
 }: {
   action: (prev: ActionState, fd: FormData) => Promise<ActionState>;
   title: string;
@@ -21,6 +22,7 @@ export function DetailsForm({
   disabled: boolean;
   /** Leave out in the Send for Signature pop-up, where Step 1 has one Continue button. */
   nextHref?: string;
+  nextLabel?: string;
 }) {
   const [state, formAction, pending] = useActionState(action, null);
   return (
@@ -35,12 +37,11 @@ export function DetailsForm({
           error={state?.fieldErrors?.title}
         />
         <SelectField
-          label="Document type"
+          label="Document type (optional)"
           name="documentType"
-          defaultValue={documentType}
+          defaultValue={documentType || 'other'}
           error={state?.fieldErrors?.documentType}
         >
-          <option value="">Select type</option>
           {types.map((t) => (
             <option key={t.value} value={t.value}>
               {t.label}
@@ -59,7 +60,7 @@ export function DetailsForm({
         )}
         {nextHref ? (
           <Link href={nextHref} className={buttonClass('primary')}>
-            Next: Signers
+            {nextLabel}
           </Link>
         ) : null}
       </div>

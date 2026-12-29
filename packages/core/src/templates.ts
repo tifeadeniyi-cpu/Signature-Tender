@@ -8,7 +8,7 @@ import {
   documentSettingsSchema,
   fieldInputSchema,
   checkReadiness,
-  DOCUMENT_TYPES,
+  optionalDocumentType,
   type DocumentSettings,
   type RecipientRole,
   type FieldType,
@@ -33,7 +33,6 @@ import type { TemplateVariable } from './template-library/content';
 
 type Meta = { ipAddress?: string | null; userAgent?: string | null };
 const uuid = z.string().uuid();
-const documentTypeValues = DOCUMENT_TYPES.map((d) => d.value) as [string, ...string[]];
 
 export const DEFAULT_TEMPLATE_CATEGORIES = [
   'Contracts',
@@ -58,7 +57,7 @@ export const templateDetailsSchema = z.object({
   title: z.string().trim().min(1, 'Template name is required').max(200),
   description: z.string().trim().max(500).default(''),
   category: z.string().trim().min(1, 'Choose a category').max(40),
-  documentType: z.enum(documentTypeValues, { message: 'Choose a document type' }),
+  documentType: optionalDocumentType,
   shared: z.boolean().default(true),
   subcategory: z.string().trim().max(60).nullable().optional(),
   tags: z

@@ -103,6 +103,7 @@ export default async function DocumentStep({
         status={doc.status}
         step="document"
         canEdit={data.canEdit}
+        selfSign={data.selfSign}
       />
       <div className="grid gap-6 lg:grid-cols-[360px_1fr]">
         <Card className="h-fit">
@@ -113,7 +114,8 @@ export default async function DocumentStep({
             documentType={doc.documentType ?? ''}
             types={DOCUMENT_TYPES.map((t) => ({ value: t.value, label: t.label }))}
             disabled={!data.canEdit}
-            nextHref={`/app/documents/${id}/prepare/signers`}
+            nextHref={`/app/documents/${id}/prepare/${data.selfSign ? 'fields' : 'signers'}`}
+            nextLabel={data.selfSign ? 'Next: Place your signature' : 'Next: Signers'}
           />
           {file ? (
             <dl className="mt-6 grid grid-cols-2 gap-2 border-t border-border pt-4 text-xs">
