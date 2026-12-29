@@ -20,7 +20,8 @@ export function DetailsForm({
   documentType: string;
   types: { value: string; label: string }[];
   disabled: boolean;
-  nextHref: string;
+  /** Leave out in the Send for Signature pop-up, where Step 1 has one Continue button. */
+  nextHref?: string;
   nextLabel?: string;
 }) {
   const [state, formAction, pending] = useActionState(action, null);
@@ -57,9 +58,11 @@ export function DetailsForm({
         ) : (
           <span />
         )}
-        <Link href={nextHref} className={buttonClass('primary')}>
-          {nextLabel}
-        </Link>
+        {nextHref ? (
+          <Link href={nextHref} className={buttonClass('primary')}>
+            {nextLabel}
+          </Link>
+        ) : null}
       </div>
     </form>
   );

@@ -6,10 +6,18 @@ import {
   abandonCheckout,
   attachCheckoutSession,
   beginCheckout,
+  beginCreditRefund,
+  checkoutTaxParams,
+  getTaxSettings,
+  cancelCreditRefund,
   getStripeLinks,
   linkStripeCustomer,
   beginCardSetup,
   planChange,
+  removeCreditAllocation,
+  saveBillingCountry,
+  saveBillingProfile,
+  setCreditAllocation,
   type CheckoutInput,
 } from '@st/core';
 import { db } from '@/lib/db';
@@ -61,9 +69,18 @@ async function checkout(input: CheckoutInput, returnPath: string): Promise<Billi
         ...(plan.option ? { st_option: plan.option } : {}),
         ...(plan.packCode ? { st_pack: plan.packCode } : {}),
       };
-      const back = plan.documentId ? `/app/documents/${plan.documentId}` : returnPath;
+      // The Sign for Yourself wizard returns to its own Review & Sign page.
+      const back =
+        plan.documentId && !returnPath.startsWith('/app/sign/')
+          ? `/app/documents/${plan.documentId}`
+          : returnPath;
+      const tax = checkoutTaxParams(await getTaxSettings(db()), {
+        currency: plan.lineItem.currency,
+        hasCustomer: Boolean(customer),
+      });
       const session = await stripe().checkout.sessions.create(
         {
+          ...tax.session,
           mode: plan.mode,
           ...(customer ? { customer } : { customer_email: plan.customerEmail || undefined }),
           client_reference_id: plan.paymentId,
@@ -73,7 +90,8 @@ async function checkout(input: CheckoutInput, returnPath: string): Promise<Billi
             price_data: {
               currency: item.currency.toLowerCase(),
               unit_amount: item.amountCents,
-              product_data: { name: item.name, description: item.description },
+              ...tax.price,
+              product_data: { name: item.name, description: item.description, ...tax.product },
               ...(plan.mode === 'subscription'
                 ? { recurring: { interval: 'month' as const } }
                 : {}),
@@ -217,8 +235,11 @@ export async function saveCardAction(
 }
 
 /** Opens Stripe Checkout for one request straight away (used right after "Sign it yourself"). */
-export async function startRequestCheckout(requestId: string): Promise<BillingActionState> {
-  return checkout({ kind: 'request', requestId }, '/app/documents');
+export async function startRequestCheckout(
+  requestId: string,
+  returnPath = '/app/documents',
+): Promise<BillingActionState> {
+  return checkout({ kind: 'request', requestId }, returnPath);
 }
 
 export async function payForRequestAction(
@@ -281,4 +302,181 @@ export async function openPortalAction(_prev: BillingActionState): Promise<Billi
     return { ok: false, message: 'Stripe could not be reached. Please try again.' };
   }
   redirect(url);
+}
+
+/**
+ * Buys Document Credits for the active billing account. The browser sends only a quantity; the
+ * amount is computed on the server from the published rate. `returnPath` brings the buyer back to
+ * the document or tool they were working on once Stripe confirms.
+ */
+export async function buyDocumentCreditsAction(
+  _prev: BillingActionState,
+  form: FormData,
+): Promise<BillingActionState> {
+  // A preset sends a number of credits; Custom Amount sends money (minor units). The server
+  // turns either into whole credits and the price, from the published rate.
+  const credits = Number(form.get('credits') || NaN);
+  const amountMinor = Number(form.get('amountMinor') || NaN);
+  const raw = String(form.get('returnPath') ?? '');
+  const returnPath = raw.startsWith('/app/') && !raw.startsWith('//') ? raw : null;
+  if (Number.isInteger(credits) && credits > 0)
+    return checkout(
+      { kind: 'document_credits', credits, returnPath },
+      returnPath ?? '/app/billing',
+    );
+  if (Number.isInteger(amountMinor) && amountMinor > 0)
+    return checkout(
+      { kind: 'document_credits', amountMinor, returnPath },
+      returnPath ?? '/app/billing',
+    );
+  return { ok: false, message: 'Choose an amount.' };
+}
+
+function fail(err: unknown): BillingActionState {
+  if (err instanceof AppError) return { ok: false, message: err.message };
+  if (err instanceof Error && err.name === 'ZodError')
+    return { ok: false, message: 'Please check the values you entered.' };
+  throw err;
+}
+
+export async function setAllocationAction(
+  _prev: BillingActionState,
+  form: FormData,
+): Promise<BillingActionState> {
+  const { user, membership } = await requireWorkspace();
+  const type = String(form.get('type')) as 'fixed' | 'monthly' | 'shared' | 'none';
+  const limitRaw = String(form.get('limit') ?? '')
+    .replace(/,/g, '')
+    .trim();
+  try {
+    const r = await setCreditAllocation(db(), { userId: user.id }, membership.workspace.id, {
+      userId: String(form.get('userId')),
+      type,
+      limit: limitRaw === '' ? null : Number(limitRaw),
+      reset: form.get('reset') === 'on',
+    });
+    revalidatePath('/app/billing');
+    return {
+      ok: true,
+      message:
+        r.limit === null
+          ? 'Allocation saved.'
+          : `Allocation saved: ${r.limit.toLocaleString('en-US')} credits (${r.used.toLocaleString('en-US')} used).`,
+    };
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+export async function removeAllocationAction(
+  userId: string,
+  _prev: BillingActionState,
+): Promise<BillingActionState> {
+  const { user, membership } = await requireWorkspace();
+  try {
+    await removeCreditAllocation(db(), { userId: user.id }, membership.workspace.id, userId);
+    revalidatePath('/app/billing');
+    return { ok: true, message: 'Allocation removed. Their past usage stays in the history.' };
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+export async function saveBillingSettingsAction(
+  _prev: BillingActionState,
+  form: FormData,
+): Promise<BillingActionState> {
+  const { user, membership } = await requireWorkspace();
+  const ws = membership.workspace.id;
+  const str = (k: string) => (form.has(k) ? String(form.get(k) ?? '') : undefined);
+  const recipients = str('receiptRecipients');
+  try {
+    await saveBillingProfile(db(), { userId: user.id }, ws, {
+      billingName: str('billingName'),
+      billingEmail: str('billingEmail'),
+      addressLine1: str('addressLine1'),
+      addressLine2: str('addressLine2'),
+      city: str('city'),
+      region: str('region'),
+      postalCode: str('postalCode'),
+      taxId: str('taxId'),
+      receiptRecipients:
+        recipients === undefined
+          ? undefined
+          : recipients
+              .split(/[,\s]+/)
+              .map((e) => e.trim())
+              .filter(Boolean),
+      notifySubscription: form.has('notifySubscriptionSet')
+        ? form.get('notifySubscription') === 'on'
+        : undefined,
+      notifyReceipts: form.has('notifyReceiptsSet')
+        ? form.get('notifyReceipts') === 'on'
+        : undefined,
+      allocationMode: (str('allocationMode') as 'caps' | 'reserved' | undefined) || undefined,
+      memberDefault: (str('memberDefault') as 'shared' | 'none' | undefined) || undefined,
+      accountType: (str('accountType') as 'individual' | 'organization' | undefined) || undefined,
+    });
+    const country = str('country');
+    if (country !== undefined)
+      await saveBillingCountry(db(), { userId: user.id }, ws, country ? country : null);
+    revalidatePath('/app/billing');
+    return { ok: true, message: 'Billing settings saved.' };
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+/** Pay Once for one Document Tools run (amount set in Founder Admin). Returns to the tool. */
+export async function payOnceToolAction(
+  _prev: BillingActionState,
+  form: FormData,
+): Promise<BillingActionState> {
+  const toolSessionId = String(form.get('toolSessionId') ?? '');
+  const raw = String(form.get('returnPath') ?? '');
+  const returnPath = raw.startsWith('/app/tools/') && !raw.startsWith('//') ? raw : '/app/tools';
+  return checkout({ kind: 'tool_operation', toolSessionId, returnPath }, returnPath);
+}
+
+/**
+ * Refunds a recent credit purchase's unused credits. The credits leave the balance first; Stripe
+ * then refunds exactly their price. If Stripe refuses, the credits come back.
+ */
+export async function requestCreditRefundAction(
+  paymentId: string,
+  _prev: BillingActionState,
+): Promise<BillingActionState> {
+  if (!(await paymentsAvailable())) return { ok: false, message: UNAVAILABLE };
+  const { user, membership } = await requireWorkspace();
+  const workspaceId = membership.workspace.id;
+  let r;
+  try {
+    r = await beginCreditRefund(db(), { userId: user.id }, workspaceId, paymentId);
+  } catch (err) {
+    if (err instanceof AppError) return { ok: false, message: err.message };
+    throw err;
+  }
+  try {
+    await stripe().refunds.create(
+      {
+        payment_intent: r.paymentIntentId,
+        amount: r.amountMinor,
+        reason: 'requested_by_customer',
+        metadata: { st_payment_id: r.paymentId, st_workspace_id: workspaceId },
+      },
+      { idempotencyKey: `credit-refund:${r.key}` },
+    );
+  } catch (err) {
+    console.error('Stripe refund failed', err);
+    await cancelCreditRefund(db(), { ...r, workspaceId });
+    return {
+      ok: false,
+      message: 'Stripe could not process the refund. Your credits were not changed.',
+    };
+  }
+  revalidatePath('/app/billing');
+  return {
+    ok: true,
+    message: `Refund of ${r.credits.toLocaleString('en-US')} credits requested. The money usually reaches your card in 5 to 10 business days.`,
+  };
 }

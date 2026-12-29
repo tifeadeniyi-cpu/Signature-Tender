@@ -10,6 +10,8 @@ import {
   uniqueIndex,
   pgEnum,
   check,
+  jsonb,
+  primaryKey,
 } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 import { user } from './auth';
@@ -59,7 +61,13 @@ export const billingAccounts = pgTable(
   ],
 );
 
-export const paymentKind = pgEnum('payment_kind', ['credits', 'request', 'subscription']);
+export const paymentKind = pgEnum('payment_kind', [
+  'credits',
+  'request',
+  'subscription',
+  'document_credits',
+  'tool_operation',
+]);
 export const paymentStatus = pgEnum('payment_status', [
   'pending',
   'processing',
@@ -103,6 +111,13 @@ export const payments = pgTable(
       onDelete: 'restrict',
     }),
     billingCountry: text('billing_country'),
+    /** `document_credits` payments: Document Credits bought, the rate they were sold at, and where to return. */
+    documentCredits: integer('document_credits').notNull().default(0),
+    creditRateVersionId: uuid('credit_rate_version_id'),
+    returnPath: text('return_path'),
+    /** `tool_operation` (Pay Once): the Document Tools session and tool it pays one run for. */
+    toolSessionId: uuid('tool_session_id'),
+    toolSlug: text('tool_slug'),
     createdBy: text('created_by').references(() => user.id, { onDelete: 'restrict' }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     paidAt: timestamp('paid_at', { withTimezone: true }),
@@ -235,3 +250,202 @@ export const stripeEvents = pgTable('stripe_events', {
   attempts: integer('attempts').notNull().default(0),
   error: text('error'),
 });
+
+/** Pools of universal Document Credits ($0.01 reference value each). Migration 0044. */
+export const documentCreditPool = pgEnum('document_credit_pool', [
+  'purchased',
+  'subscription',
+  'promotional',
+  'legacy',
+]);
+
+/**
+ * Universal Document Credits ledger. Separate from `credit_ledger`, whose signing credits each pay
+ * for one whole request. Only the billing system writes here.
+ */
+export const documentCreditLedger = pgTable(
+  'document_credit_ledger',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    seq: bigserial('seq', { mode: 'number' }).notNull(),
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'restrict' }),
+    pool: documentCreditPool('pool').notNull(),
+    delta: integer('delta').notNull(),
+    entryType: text('entry_type').notNull(),
+    referenceType: text('reference_type'),
+    referenceId: text('reference_id'),
+    idempotencyKey: text('idempotency_key').notNull(),
+    note: text('note'),
+    /** Who spent or bought (attribution only; credits belong to the workspace). Migration 0048. */
+    userId: text('user_id').references(() => user.id, { onDelete: 'set null' }),
+    service: text('service'),
+    paymentId: uuid('payment_id').references(() => payments.id, { onDelete: 'restrict' }),
+    holdId: uuid('hold_id'),
+    periodEnd: timestamp('period_end', { withTimezone: true }),
+    /** Service price version a redemption was charged at. Migration 0052. */
+    priceVersionId: uuid('price_version_id'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex('document_credit_ledger_idem_uq').on(t.idempotencyKey)],
+);
+
+/** The published sale rate of a Document Credit, per currency. Migration 0048. */
+export const creditRateVersions = pgTable('credit_rate_versions', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  currency: text('currency').notNull(),
+  /** Price of 100 credits in the currency's minor units (USD: 100 = $1.00). */
+  per100Minor: integer('per_100_minor').notNull(),
+  minCredits: integer('min_credits').notNull().default(5),
+  maxCredits: integer('max_credits').notNull().default(10000),
+  /** Purchases above this many credits need Founder Admin approval. Migration 0052. */
+  reviewAboveCredits: integer('review_above_credits'),
+  /** When a published version takes effect (scheduled when in the future). Migration 0052. */
+  effectiveAt: timestamp('effective_at', { withTimezone: true }),
+  packages: integer('packages').array().notNull(),
+  allowCustom: boolean('allow_custom').notNull().default(true),
+  status: text('status').notNull().default('draft'),
+  note: text('note').notNull().default(''),
+  createdBy: text('created_by').references(() => user.id, { onDelete: 'set null' }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  publishedBy: text('published_by').references(() => user.id, { onDelete: 'set null' }),
+  publishedAt: timestamp('published_at', { withTimezone: true }),
+  retiredAt: timestamp('retired_at', { withTimezone: true }),
+});
+
+/** Document Credits set aside for one operation: reserved, then consumed or released. */
+export const documentCreditHolds = pgTable(
+  'document_credit_holds',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'restrict' }),
+    userId: text('user_id').references(() => user.id, { onDelete: 'set null' }),
+    service: text('service').notNull(),
+    referenceType: text('reference_type'),
+    referenceId: text('reference_id'),
+    amount: integer('amount').notNull(),
+    /** Credits taken from each pool, e.g. { subscription: 5, purchased: 15 }. */
+    plan: jsonb('plan').$type<Record<string, number>>().notNull(),
+    status: text('status').notNull().default('reserved'),
+    idempotencyKey: text('idempotency_key').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    settledAt: timestamp('settled_at', { withTimezone: true }),
+    /** Service price version and usage units the amount was quoted from. Migration 0052. */
+    priceVersionId: uuid('price_version_id'),
+    units: jsonb('units').$type<Record<string, number>>(),
+  },
+  (t) => [uniqueIndex('document_credit_holds_idem_uq').on(t.idempotencyKey)],
+);
+
+/** Service prices in credits, versioned (draft -> published, optionally scheduled). Migration 0052. */
+export const servicePriceVersions = pgTable('service_price_versions', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  status: text('status').notNull().default('draft'),
+  prices: jsonb('prices').$type<unknown[]>().notNull(),
+  /** Minimum charge per billable operation, per currency in minor units (USD 100 = $1.00). */
+  minChargeMinor: jsonb('min_charge_minor').$type<Record<string, number>>().notNull(),
+  note: text('note').notNull().default(''),
+  effectiveAt: timestamp('effective_at', { withTimezone: true }),
+  createdBy: text('created_by').references(() => user.id, { onDelete: 'set null' }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  publishedBy: text('published_by').references(() => user.id, { onDelete: 'set null' }),
+  publishedAt: timestamp('published_at', { withTimezone: true }),
+  retiredAt: timestamp('retired_at', { withTimezone: true }),
+});
+
+/** A member's spending limit against the organization balance. Never a balance of its own. */
+export const creditAllocations = pgTable(
+  'credit_allocations',
+  {
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    allocType: text('alloc_type').notNull(),
+    limitCredits: integer('limit_credits'),
+    periodStart: timestamp('period_start', { withTimezone: true }).notNull().defaultNow(),
+    updatedBy: text('updated_by').references(() => user.id, { onDelete: 'set null' }),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ name: 'credit_allocations_pk', columns: [t.workspaceId, t.userId] })],
+);
+
+export const creditAllocationEvents = pgTable('credit_allocation_events', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  workspaceId: uuid('workspace_id')
+    .notNull()
+    .references(() => workspaces.id, { onDelete: 'cascade' }),
+  userId: text('user_id').references(() => user.id, { onDelete: 'set null' }),
+  action: text('action').notNull(),
+  before: jsonb('before'),
+  after: jsonb('after'),
+  actorUserId: text('actor_user_id').references(() => user.id, { onDelete: 'set null' }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** Billing contact, address, tax id and organization spending policy for one workspace. */
+export const billingProfiles = pgTable('billing_profiles', {
+  workspaceId: uuid('workspace_id')
+    .primaryKey()
+    .references(() => workspaces.id, { onDelete: 'cascade' }),
+  accountType: text('account_type'),
+  billingName: text('billing_name'),
+  billingEmail: text('billing_email'),
+  addressLine1: text('address_line1'),
+  addressLine2: text('address_line2'),
+  city: text('city'),
+  region: text('region'),
+  postalCode: text('postal_code'),
+  taxId: text('tax_id'),
+  receiptRecipients: text('receipt_recipients')
+    .array()
+    .notNull()
+    .default(sql`'{}'::text[]`),
+  notifySubscription: boolean('notify_subscription').notNull().default(true),
+  notifyReceipts: boolean('notify_receipts').notNull().default(true),
+  allocationMode: text('allocation_mode').notNull().default('caps'),
+  memberDefault: text('member_default').notNull().default('shared'),
+  updatedBy: text('updated_by').references(() => user.id, { onDelete: 'set null' }),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const signingRewardStatus = pgEnum('signing_reward_status', [
+  'pending',
+  'eligible',
+  'issued',
+  'rejected',
+  'reversed',
+]);
+
+/** Sign-in signing rewards: one row per request, recipient and beneficiary role. */
+export const signingRewardEvents = pgTable(
+  'signing_reward_events',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    requestId: uuid('request_id')
+      .notNull()
+      .references(() => signingRequests.id, { onDelete: 'restrict' }),
+    recipientId: uuid('recipient_id').notNull(),
+    beneficiaryRole: text('beneficiary_role').notNull(),
+    beneficiaryUserId: text('beneficiary_user_id').references(() => user.id, {
+      onDelete: 'set null',
+    }),
+    beneficiaryWorkspaceId: uuid('beneficiary_workspace_id').references(() => workspaces.id, {
+      onDelete: 'restrict',
+    }),
+    credits: integer('credits').notNull(),
+    status: signingRewardStatus('status').notNull(),
+    reason: text('reason'),
+    policyVersion: text('policy_version').notNull(),
+    ledgerEntryId: uuid('ledger_entry_id'),
+    idempotencyKey: text('idempotency_key').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    issuedAt: timestamp('issued_at', { withTimezone: true }),
+  },
+  (t) => [uniqueIndex('signing_reward_events_idem_uq').on(t.idempotencyKey)],
+);

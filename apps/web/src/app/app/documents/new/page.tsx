@@ -1,4 +1,6 @@
 import Link from 'next/link';
+import { redirect } from 'next/navigation';
+import { appV2Enabled } from '@/lib/app-v2';
 import { DOCUMENT_TYPES, findDriveConnection, getConfigValue, hasPermission } from '@st/core';
 import { pickerConfig } from '@/lib/integrations';
 import { DriveImport } from './drive-import';
@@ -15,9 +17,17 @@ export const metadata = { title: 'New document' };
 export default async function NewDocumentPage({
   searchParams,
 }: {
-  searchParams: Promise<{ self?: string }>;
+  searchParams: Promise<{ self?: string; contact?: string; email?: string }>;
 }) {
-  const selfSign = (await searchParams).self === '1';
+  const sp = await searchParams;
+  const selfSign = sp.self === '1';
+  // The redesigned Sign for Yourself wizard replaces this page when the new app is on.
+  if (selfSign && (await appV2Enabled())) redirect('/app/sign/self');
+  // From Contacts → Send Document: carried to the signers step, which prefills that contact.
+  const recipientQuery =
+    !selfSign && sp.contact && /^[0-9a-f-]{36}$/i.test(sp.contact)
+      ? `?contact=${sp.contact}${sp.email ? `&email=${encodeURIComponent(sp.email)}` : ''}`
+      : '';
   const { user, membership } = await requireWorkspace();
   if (!hasPermission(membership.permissions, 'documents.create'))
     return <PermissionDenied what="create documents" />;
@@ -43,6 +53,7 @@ export default async function NewDocumentPage({
         maxMb={maxMb}
         types={DOCUMENT_TYPES.map((t) => ({ value: t.value, label: t.label }))}
         selfSign={selfSign}
+        nextQuery={recipientQuery}
       />
       {drive ? (
         <section

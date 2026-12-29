@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ELEMENT_IDS, PENS, STUDIO_FONTS, STUDIO_INKS } from './families';
+import { ELEMENT_IDS, PENS, FEATURED_FONT_IDS, STUDIO_FONTS, STUDIO_INKS } from './families';
 
 /**
  * Signature Studio settings, edited by staff in /admin and stored in app_config
@@ -21,9 +21,18 @@ export const studioSettingsSchema = z.object({
   disabledPens: z.array(z.string()).max(20),
   disabledElements: z.array(z.string()).max(60),
   /** Hex colours customers can pick; custom colours are allowed when `customInk` is on. */
-  inks: z.array(z.string().regex(/^#[0-9A-Fa-f]{6}$/)).min(1).max(12),
+  inks: z
+    .array(z.string().regex(/^#[0-9A-Fa-f]{6}$/))
+    .min(1)
+    .max(12),
   customInk: z.boolean(),
-  formats: z.object({ png: z.boolean(), svg: z.boolean(), jpeg: z.boolean() }),
+  formats: z.object({
+    png: z.boolean(),
+    svg: z.boolean(),
+    jpeg: z.boolean(),
+    /** Signature artwork as a vector PDF (not a signed agreement). */
+    pdf: z.boolean().default(true),
+  }),
   /** Long edge of the PNG/JPEG export, in pixels. */
   exportWidth: z.number().int().min(800).max(4000),
   /** Initials are their own design. When true they are offered at the same per-design price. */
@@ -53,12 +62,12 @@ export const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
   priceCents: 99,
   currency: 'USD',
   disabledFonts: [],
-  featuredFonts: STUDIO_FONTS.filter((f) => f.featured).map((f) => f.id),
+  featuredFonts: FEATURED_FONT_IDS,
   disabledPens: [],
   disabledElements: [],
   inks: STUDIO_INKS.map((i) => i.color),
   customInk: true,
-  formats: { png: true, svg: true, jpeg: true },
+  formats: { png: true, svg: true, jpeg: true, pdf: true },
   exportWidth: 2400,
   initialsEnabled: true,
   retentionDays: 0,
@@ -66,7 +75,12 @@ export const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
   downloadLinkSeconds: 300,
   crossSell: true,
   promoMessage: '',
-  limits: { draftSavesPerHour: 240, uploadsPerHour: 20, checkoutsPerHour: 12, downloadsPerHour: 120 },
+  limits: {
+    draftSavesPerHour: 240,
+    uploadsPerHour: 20,
+    checkoutsPerHour: 12,
+    downloadsPerHour: 120,
+  },
 };
 
 /** Reads stored settings over the defaults, ignoring anything invalid. */
@@ -94,7 +108,9 @@ export function publicStudioSettings(s: StudioSettings) {
     disabledFonts: s.disabledFonts,
     featuredFonts: s.featuredFonts,
     disabledPens: s.disabledPens.filter((p) => PENS.some((x) => x.id === p)),
-    disabledElements: s.disabledElements.filter((e) => (ELEMENT_IDS as readonly string[]).includes(e)),
+    disabledElements: s.disabledElements.filter((e) =>
+      (ELEMENT_IDS as readonly string[]).includes(e),
+    ),
     inks: s.inks,
     customInk: s.customInk,
     formats: s.formats,

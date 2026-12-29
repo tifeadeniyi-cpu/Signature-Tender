@@ -14,9 +14,14 @@ import {
   formatMoney,
   getDocumentRecord,
   isSelfSignRecipients,
+  isFeatureEnabled,
+  quoteSendWithCredits,
+  docBalances,
   getCreditOffers,
   recordUpsellImpression,
 } from '@st/core';
+import { withBillingSystem } from '@st/db';
+import { env } from '@/lib/env';
 import { cn } from '@/lib/cn';
 import { ArchiveButton } from '@/components/documents/library-buttons';
 import { CheckCopy, LegalHoldForm, PreviewOnDemand } from './record-panels';
@@ -27,6 +32,7 @@ import { PageHeader } from '@/components/ui/page-header';
 import { Card, CardHeader } from '@/components/ui/card';
 import { Alert, Badge } from '@/components/ui/feedback';
 import { buttonClass } from '@/components/ui/button';
+import { toolFlags } from '@/lib/document-tools';
 import { StatusBadge } from '@/components/documents/status-badge';
 import { colorFor } from '@/components/documents/colors';
 import { RequestActions } from './request-actions';
@@ -123,6 +129,23 @@ export default async function DocumentPage({
   const open = !['completed', 'declined', 'expired', 'cancelled'].includes(r.status);
   const needsPayment = r.status === 'awaiting_payment' || r.status === 'payment_processing';
   const billing = needsPayment ? await getRequestBilling(db(), actor, r.id) : null;
+  // Send for Signature can also be paid with Document Credits when no signing credit is left.
+  const docCredits =
+    billing &&
+    !billing.selfSign &&
+    (billing.balances?.available ?? 0) === 0 &&
+    (await isFeatureEnabled(db(), 'universal_document_credits_enabled', env().APP_ENV))
+      ? await quoteSendWithCredits(db(), actor, r.id)
+          .then(async (q) => ({
+            credits: q.quote.credits,
+            explanation: q.quote.explanation,
+            available: await withBillingSystem(
+              db(),
+              async (tx) => (await docBalances(tx, q.req.workspaceId)).totalAvailable,
+            ),
+          }))
+          .catch(() => null)
+      : null;
   // Prices for the pay-per-request choice, from the same price list as checkout.
   const offers =
     billing && !billing.selfSign && billing.canManage
@@ -192,6 +215,8 @@ export default async function DocumentPage({
     </Card>
   );
 
+  const tf = await toolFlags().catch(() => null);
+  const workspaceOn = Boolean(tf?.document_tools_enabled && tf.document_workspace_enabled);
   return (
     <div className="mx-auto max-w-6xl">
       <PageHeader
@@ -202,7 +227,17 @@ export default async function DocumentPage({
             : `Prepared by ${r.senderName}. Not sent yet.`
         }
         actions={
-          <StatusBadge status={doc.document.status} requestStatus={r.status} isTest={r.isTest} />
+          <div className="flex flex-wrap items-center gap-2">
+            {workspaceOn ? (
+              <Link
+                href={`/app/tools/workspace?document=${id}`}
+                className={buttonClass('secondary', 'sm')}
+              >
+                <Pencil className="size-4" aria-hidden /> Open in Document Workspace
+              </Link>
+            ) : null}
+            <StatusBadge status={doc.document.status} requestStatus={r.status} isTest={r.isTest} />
+          </div>
         }
       />
       {awaitingMe ? (
@@ -248,6 +283,7 @@ export default async function DocumentPage({
           liveOn={liveOn}
           cancelled={checkout === 'cancelled'}
           selfSign={billing.selfSign}
+          docCredits={docCredits}
           offers={
             offers
               ? {

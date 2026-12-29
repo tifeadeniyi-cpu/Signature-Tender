@@ -6,6 +6,7 @@ const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
 const ORDER = [
   'Dashboard',
   'Documents',
+  'Document Tools',
   'Signature Studio',
   'Templates',
   'Contacts',

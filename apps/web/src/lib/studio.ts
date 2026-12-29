@@ -64,7 +64,9 @@ export async function ensureGuestHash(): Promise<string> {
 }
 
 /** Signed-in, verified users act as themselves; everyone else as their browser's guest id. */
-export async function studioActor(create = false): Promise<{ actor: StudioActor; userId: string | null }> {
+export async function studioActor(
+  create = false,
+): Promise<{ actor: StudioActor; userId: string | null }> {
   const session = await getSession();
   const userId = session?.user.emailVerified ? session.user.id : null;
   if (userId) return { actor: { userId }, userId };
@@ -85,7 +87,9 @@ function linkKey() {
 }
 
 function linkSig(userId: string, designId: string, format: string, bg: string, exp: number) {
-  return createHmac('sha256', linkKey()).update(`${userId}|${designId}|${format}|${bg}|${exp}`).digest('hex');
+  return createHmac('sha256', linkKey())
+    .update(`${userId}|${designId}|${format}|${bg}|${exp}`)
+    .digest('hex');
 }
 
 export function signDownloadLink(
@@ -96,7 +100,13 @@ export function signDownloadLink(
   seconds: number,
 ) {
   const exp = Math.floor(Date.now() / 1000) + seconds;
-  const q = new URLSearchParams({ d: designId, f: format, b: bg, e: String(exp), s: linkSig(userId, designId, format, bg, exp) });
+  const q = new URLSearchParams({
+    d: designId,
+    f: format,
+    b: bg,
+    e: String(exp),
+    s: linkSig(userId, designId, format, bg, exp),
+  });
   return `/api/studio/download?${q}`;
 }
 
@@ -106,7 +116,12 @@ export function verifyDownloadLink(userId: string, q: URLSearchParams) {
   const b = q.get('b') ?? 'white';
   const e = Number(q.get('e'));
   const s = q.get('s') ?? '';
-  if (!/^[0-9a-f-]{36}$/.test(d) || !['png', 'svg', 'jpeg', 'zip'].includes(f) || !(b in JPEG_BACKGROUNDS)) return null;
+  if (
+    !/^[0-9a-f-]{36}$/.test(d) ||
+    !['png', 'svg', 'pdf', 'jpeg', 'zip'].includes(f) ||
+    !(b in JPEG_BACKGROUNDS)
+  )
+    return null;
   if (!Number.isFinite(e) || e < Date.now() / 1000 || !/^[0-9a-f]{64}$/.test(s)) return null;
   if (!safeEqualHex(s, linkSig(userId, d, f, b, e))) return null;
   return { designId: d, format: f as DownloadFormat, bg: b as JpegBackground };
@@ -129,7 +144,11 @@ export async function designSvg(
     const bytes = await readUpload(db(), deps.storage, design.upload.ref);
     if (bytes) href = `data:image/png;base64,${bytes.toString('base64')}`;
   }
-  return toSvg(renderDesign(design, fonts), { width: opts.width, background: opts.background, imageHref: () => href });
+  return toSvg(renderDesign(design, fonts), {
+    width: opts.width,
+    background: opts.background,
+    imageHref: () => href,
+  });
 }
 
 export interface SignerStudioDesign {
@@ -147,7 +166,11 @@ export async function purchasedForSigner(
 ): Promise<Record<'signature' | 'initials', SignerStudioDesign[]>> {
   const empty = { signature: [], initials: [] };
   const session = await getSession();
-  if (!session?.user.emailVerified || session.user.email.toLowerCase() !== recipientEmail.toLowerCase()) return empty;
+  if (
+    !session?.user.emailVerified ||
+    session.user.email.toLowerCase() !== recipientEmail.toLowerCase()
+  )
+    return empty;
   const settings = await studioSettings();
   if (!settings.enabled) return empty;
   const { listSignableDesigns } = await import('@st/core/studio/server');

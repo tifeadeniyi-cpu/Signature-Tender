@@ -1,7 +1,18 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "crons": [
-    { "path": "/api/cron/webhooks", "schedule": "0 5 * * *" },
-    { "path": "/api/cron/notifications", "schedule": "17 9 * * *" }
-  ]
+    {
+      "path": "/api/cron/webhooks",
+      "schedule": "0 5 * * *"
+    },
+    {
+      "path": "/api/cron/notifications",
+      "schedule": "17 9 * * *"
+    }
+  ],
+  "git": {
+    "deploymentEnabled": {
+      "claude/project-thread-zbukya": false
+    }
+  }
 }

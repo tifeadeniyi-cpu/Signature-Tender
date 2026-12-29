@@ -7,6 +7,7 @@
 export const PERMISSIONS = {
   'workspace.manage': 'Edit workspace details and settings',
   'billing.manage': 'Manage billing, credits and subscriptions',
+  'billing.view': 'View billing, invoices, credit usage and reports (read only)',
   'team.view': 'View team members',
   'team.manage': 'Invite, remove and change roles of members',
   'roles.manage': 'Create and edit custom roles',
@@ -36,6 +37,7 @@ export const SYSTEM_ROLES: Record<
   | 'editor'
   | 'viewer'
   | 'billing_admin'
+  | 'finance_viewer'
   | 'api_developer'
   | 'signer',
   { name: string; description: string; permissions: PermissionKey[] }
@@ -89,6 +91,11 @@ export const SYSTEM_ROLES: Record<
       'templates.view',
       'contacts.view',
     ],
+  },
+  finance_viewer: {
+    name: 'Finance Viewer',
+    description: 'Read-only billing: invoices, credit usage and reports; no purchases or changes',
+    permissions: ['billing.view', 'team.view', 'documents.view_own'],
   },
   billing_admin: {
     name: 'Billing Administrator',
@@ -229,6 +236,94 @@ export const FEATURE_FLAGS = [
       'Integrations marketplace connections that use OAuth (Google Drive, HubSpot, ...). A connector also needs its provider app credentials configured before it can connect.',
     enabled: true,
   },
+  // Document Tools (staging only). "enabled" with a staging allow-list keeps them off in
+  // production even if this code ships there. Tools that are not built yet stay disabled.
+  {
+    key: 'document_tools_enabled',
+    description:
+      'Document Tools module (menu item, pages and APIs). Staging only until the founder approves a release.',
+    enabled: true,
+    environments: ['development', 'test', 'staging'],
+  },
+  {
+    key: 'pdf_organizer_enabled',
+    description: 'Merge, split, reorder, rotate, delete and extract pages.',
+    enabled: true,
+    environments: ['development', 'test', 'staging'],
+  },
+  {
+    key: 'pdf_compression_enabled',
+    description: 'Compress PDF (rebuilds the file and re-encodes large JPEG images).',
+    enabled: true,
+    environments: ['development', 'test', 'staging'],
+  },
+  {
+    key: 'app_v2_enabled',
+    description:
+      'Redesigned app shell (sidebar, top bar with All Products), dashboard and documents library. Staging only until the founder approves.',
+    enabled: true,
+    environments: ['development', 'staging'],
+  },
+  {
+    key: 'marketing_v2_enabled',
+    description:
+      'Redesigned public homepage, pricing page, header and footer. Staging only until the founder approves.',
+    enabled: true,
+    environments: ['development', 'staging'],
+  },
+  {
+    key: 'pdf_editor_enabled',
+    description:
+      'Edit PDF (add text, images, shapes, highlights, drawings), Add Watermark. Staging only.',
+    enabled: true,
+    environments: ['development', 'test', 'staging'],
+  },
+  {
+    key: 'pdf_conversion_enabled',
+    description:
+      'Create PDF, Convert to PDF, Convert from PDF. Images and text in-house; Office formats via Adobe PDF Services. Staging only.',
+    enabled: true,
+    environments: ['development', 'test', 'staging'],
+  },
+  {
+    key: 'pdf_ocr_enabled',
+    description:
+      'OCR for scanned PDFs via Adobe PDF Services (mock until credentials). Staging only.',
+    enabled: true,
+    environments: ['development', 'test', 'staging'],
+  },
+  {
+    key: 'pdf_redaction_enabled',
+    description: 'Redact PDF (content removed, not covered) and Protect PDF. Staging only.',
+    enabled: true,
+    environments: ['development', 'test', 'staging'],
+  },
+  {
+    key: 'ai_document_tools_enabled',
+    description: 'AI document tools via OpenAI (mock until a key is set). Staging only.',
+    enabled: true,
+    environments: ['development', 'test', 'staging'],
+  },
+  {
+    key: 'universal_document_credits_enabled',
+    description:
+      'Universal Document Credits (1 credit = $1.00), separate from signing credits. Staging only.',
+    enabled: true,
+    environments: ['development', 'test', 'staging'],
+  },
+  {
+    key: 'document_workspace_enabled',
+    description:
+      'Document Workspace: chain several Document Tools on one upload (workflows, presets). Staging only.',
+    enabled: true,
+    environments: ['development', 'test', 'staging'],
+  },
+  {
+    key: 'document_tools_checkout_enabled',
+    description: 'Buying Document Credits with Stripe (test mode on staging). Staging only.',
+    enabled: true,
+    environments: ['development', 'test', 'staging'],
+  },
 ] as const;
 
 export const APP_CONFIG = [
@@ -238,6 +333,80 @@ export const APP_CONFIG = [
     description: 'Maximum signers included in one signing request',
   },
   { key: 'limits.max_upload_mb', value: 25, description: 'Maximum PDF upload size in megabytes' },
+  {
+    key: 'document_credits.proposal',
+    value: {
+      status: 'proposed',
+      referenceCents: 10,
+      currency: 'USD',
+      packages: [
+        { credits: 100, amountCents: 1000, use: 'Occasional use' },
+        { credits: 250, amountCents: 2500, use: 'Regular use' },
+        { credits: 500, amountCents: 5000, use: 'Frequent use' },
+        { credits: 1000, amountCents: 10000, use: 'Higher volume' },
+      ],
+      usage: [
+        { tool: 'edit', label: 'Edit PDF', detail: 'add text, images, annotations', credits: 10 },
+        { tool: 'merge', label: 'Merge PDF', detail: 'combine files', credits: 10 },
+        { tool: 'split', label: 'Split PDF', detail: 'separate pages', credits: 10 },
+        { tool: 'compress', label: 'Compress PDF', detail: 'reduce file size', credits: 10 },
+        { tool: 'word-to-pdf', label: 'Convert File', detail: 'e.g. Word to PDF', credits: 10 },
+        { tool: 'fill', label: 'Fill PDF Forms', detail: '', credits: 10 },
+        { tool: 'protect', label: 'Protect PDF', detail: 'add a password', credits: 10 },
+        { tool: 'ocr', label: 'OCR & Scan', detail: 'make searchable', credits: 15 },
+        {
+          tool: 'send-for-signature',
+          label: 'Send for Signature',
+          detail: 'eSignature',
+          credits: 20,
+        },
+      ],
+      plans: [
+        {
+          code: 'starter',
+          name: 'Starter',
+          monthlyCents: 1499,
+          credits: 100,
+          users: 3,
+          features: [
+            'Send documents for signature',
+            'Use credits across eligible document tools',
+            'Up to 3 users',
+          ],
+        },
+        {
+          code: 'team',
+          name: 'Team',
+          monthlyCents: 2999,
+          credits: 300,
+          users: 10,
+          recommended: true,
+          features: ['Team collaboration', 'Shared templates and contacts', 'Up to 10 users'],
+        },
+        {
+          code: 'business',
+          name: 'Business',
+          monthlyCents: 5999,
+          credits: 1000,
+          users: 25,
+          features: [
+            'Advanced admin and permissions',
+            'Usage and activity reports',
+            'Up to 25 users',
+          ],
+        },
+      ],
+      purchasedCreditsExpire: false,
+    },
+    description:
+      'Proposed Document Credits model (packages, tool usage, business plans). Shown on staging pages only; nothing here can be bought until approved.',
+  },
+  {
+    key: 'document_tools.limits',
+    value: { maxFiles: 20, maxTotalMb: 60, maxPages: 500, retentionHours: 24 },
+    description:
+      'Document Tools: files per session, total size, total pages, and hours working files are kept',
+  },
   { key: 'limits.max_pages', value: 200, description: 'Maximum pages in an uploaded PDF' },
   {
     key: 'legal.esign_disclosure',

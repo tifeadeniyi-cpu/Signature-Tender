@@ -1,5 +1,11 @@
 import Link from 'next/link';
-import { formatMoney, getReferralAdmin } from '@st/core';
+import {
+  formatMoney,
+  getReferralAdmin,
+  getSigningRewardPolicy,
+  signingRewardSummary,
+} from '@st/core';
+import { RewardPolicyForm } from './reward-policy';
 import { Card, CardHeader } from '@/components/ui/card';
 import { db } from '@/lib/db';
 import { requireAdmin } from '@/lib/session';
@@ -56,6 +62,10 @@ export default async function AdminReferralsPage({
   const sp = await searchParams;
   const r = rangeFrom(sp);
   const status = sp.status && STATUSES.includes(sp.status) ? sp.status : null;
+  const [rewardPolicy, rewardTotals] = await Promise.all([
+    getSigningRewardPolicy(db()),
+    signingRewardSummary(db(), staff.id).catch(() => []),
+  ]);
   const data = await getReferralAdmin(db(), staff.id, {
     from: r.from,
     to: r.to,
@@ -306,6 +316,25 @@ export default async function AdminReferralsPage({
           description="Changes are logged. Rewards already issued never change."
         />
         <ProgramForm program={data.program} />
+      </Card>
+      <Card>
+        <CardHeader
+          title="Sign-in signing reward (staging)"
+          description="Document Credits for recipients who sign in to sign, and for the sender, once a request is completed. Changes are logged."
+        />
+        <ul className="mb-4 flex flex-wrap gap-4 text-sm" aria-label="Rewards in the last 30 days">
+          {rewardTotals.length === 0 ? (
+            <li className="text-slate-text">No sign-in rewards in the last 30 days.</li>
+          ) : (
+            rewardTotals.map((t) => (
+              <li key={t.status}>
+                <span className="capitalize">{t.status.replace(/_/g, ' ')}</span>:{' '}
+                <strong className="text-heading">{t.events}</strong> ({t.credits} credits)
+              </li>
+            ))
+          )}
+        </ul>
+        <RewardPolicyForm policy={rewardPolicy} />
       </Card>
     </div>
   );

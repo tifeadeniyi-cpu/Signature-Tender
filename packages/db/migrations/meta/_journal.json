@@ -330,6 +330,125 @@
       "when": 1797016000000,
       "tag": "0046_credit_upsell_reporting",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1798560000000,
+      "tag": "0047_document_tools",
+      "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1798560001000,
+      "tag": "0048_document_library",
+      "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "7",
+      "when": 1798560002000,
+      "tag": "0049_contacts_v2",
+      "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "7",
+      "when": 1798560003000,
+      "tag": "0050_document_details",
+      "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "7",
+      "when": 1798560004000,
+      "tag": "0051_signing_rewards",
+      "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "7",
+      "when": 1798560005000,
+      "tag": "0052_field_review",
+      "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "7",
+      "when": 1798560006000,
+      "tag": "0053_studio_saved_styles",
+      "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "7",
+      "when": 1798560007000,
+      "tag": "0054_templates_library",
+      "breakpoints": true
+    },
+    {
+      "idx": 55,
+      "version": "7",
+      "when": 1798560008000,
+      "tag": "0055_billing_credits",
+      "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "7",
+      "when": 1798560009000,
+      "tag": "0056_self_sign_sessions",
+      "breakpoints": true
+    },
+    {
+      "idx": 57,
+      "version": "7",
+      "when": 1798560010000,
+      "tag": "0057_document_tools_expansion",
+      "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "7",
+      "when": 1798560011000,
+      "tag": "0058_credit_rates_minimum_local",
+      "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "7",
+      "when": 1798560012000,
+      "tag": "0059_document_workflows",
+      "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "7",
+      "when": 1798560013000,
+      "tag": "0060_pricing_versions",
+      "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "7",
+      "when": 1798560014000,
+      "tag": "0061_pricing_decisions",
+      "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "7",
+      "when": 1798560015000,
+      "tag": "0062_hundred_credits_per_dollar",
+      "breakpoints": true
+    },
+    {
+      "idx": 63,
+      "version": "7",
+      "when": 1798560016000,
+      "tag": "0063_one_credit_per_dollar",
+      "breakpoints": true
     }
   ]
 }

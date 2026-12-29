@@ -34,6 +34,8 @@ export default async function TemplateOverview({ params }: { params: Promise<{ i
               category: t.category,
               documentType: t.documentType,
               shared: t.shared,
+              subcategory: t.subcategory,
+              tags: t.tags,
             }}
           />
         </Card>
