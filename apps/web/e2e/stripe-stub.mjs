@@ -167,7 +167,10 @@ const server = http.createServer(async (req, res) => {
       const data = refundsByCharge.get(url.searchParams.get('charge') ?? '') ?? [];
       return json(res, 200, { object: 'list', data, has_more: false });
     }
-    if (req.method === 'GET' && (url.pathname === '/v1/charges' || url.pathname === '/v1/invoice_payments'))
+    if (
+      req.method === 'GET' &&
+      (url.pathname === '/v1/charges' || url.pathname === '/v1/invoice_payments')
+    )
       return json(res, 200, { object: 'list', data: [], has_more: false });
     const sub = url.pathname.match(/^\/v1\/subscriptions\/(sub_[\w]+)$/);
     if (sub) {
@@ -182,7 +185,8 @@ const server = http.createServer(async (req, res) => {
         latest_invoice: 'in_stub_latest',
       });
     }
-    if (req.method === 'GET' && url.pathname === '/__stub/subscription-calls') return json(res, 200, subCalls);
+    if (req.method === 'GET' && url.pathname === '/__stub/subscription-calls')
+      return json(res, 200, subCalls);
     if (req.method === 'GET' && /^\/v1\/products\/[\w]+$/.test(url.pathname))
       return json(res, 200, { id: url.pathname.split('/').pop(), object: 'product' });
     if (req.method === 'POST' && /^\/v1\/invoices\/in_[\w]+\/pay$/.test(url.pathname))

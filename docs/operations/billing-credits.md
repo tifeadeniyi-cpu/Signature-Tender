@@ -6,13 +6,13 @@ accounts and organizations, on one ledger. Staging only: the credit flags are li
 
 ## Audit (2026-12-12)
 
-| | Production | Staging |
-|---|---|---|
-| Signing credits (`credit_ledger`) | 1 workspace, balance 0 | none |
-| Universal Document Credits | table does not exist (migration 0044 not applied) | ledger exists, no entries |
-| Credit packs (`prices`) | single $1.99, 5/$8.49, 10/$14.99, 25/$29.99, 100/$99.99 (signing credits) | staging test prices |
-| Subscriptions | none active | none |
-| Payments | 1 paid, 1 open checkout, 0 refunds/disputes | test only |
+|                                   | Production                                                                | Staging                   |
+| --------------------------------- | ------------------------------------------------------------------------- | ------------------------- |
+| Signing credits (`credit_ledger`) | 1 workspace, balance 0                                                    | none                      |
+| Universal Document Credits        | table does not exist (migration 0044 not applied)                         | ledger exists, no entries |
+| Credit packs (`prices`)           | single $1.99, 5/$8.49, 10/$14.99, 25/$29.99, 100/$99.99 (signing credits) | staging test prices       |
+| Subscriptions                     | none active                                                               | none                      |
+| Payments                          | 1 paid, 1 open checkout, 0 refunds/disputes                               | test only                 |
 
 No customer has ever bought a universal Document Credit, so no purchased credit changes value.
 Signing credits keep their own balance, price and rules: one signing credit pays for one signing
@@ -136,23 +136,3 @@ balances and ledger rows are untouched; nothing was converted.
   address, tax IDs for businesses, product tax code `txcd_10000000`, exclusive prices for USD/CAD and
   inclusive for GBP/AUD. Off by default.
 - **Stripe webhook events** to add on the staging endpoint: `charge.dispute.closed`.
-
-## 100 credits = $1.00 (2026-12-12, migration `0055_hundred_credits_per_dollar`)
-
-Founder decision, superseding 1 credit = $1.00: one credit is $0.01. Every amount in credits was
-multiplied by 100, so every dollar amount is unchanged.
-
-| What | Credits | Dollars |
-|---|---|---|
-| Presets | 1,000 / 2,000 / 5,000 / 10,000 / 50,000 | $10 / $20 / $50 / $100 / $500 |
-| Minimum and maximum purchase | 500 and 100,000 | $5 and $1,000 |
-| Most tools | 100 | $1 |
-| Edit, Convert from PDF, Send for Signature, Self-Sign | 200 | $2 |
-| OCR | 300 (+100 per 10 pages over 20) | $3 |
-| Minimum charge per operation | 100 | $1 |
-| Plan credits a month | 1,000 / 2,500 / 5,000 | Starter / Business / Team |
-| Signing reward per signer (requester and signer) | 100 each, max 2 signers | $1 each |
-
-Local prices per 100 credits: CA$1.40, £0.75, A$1.55. Founder Admin enters rates as the price of 100
-credits so fractional-cent currencies stay exact. Staging balances bought during the short $1-per-credit
-period were not converted.

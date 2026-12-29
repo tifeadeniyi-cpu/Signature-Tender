@@ -35,7 +35,7 @@ export async function createRateDraftAction(_p: State, form: FormData): Promise<
       { userId: user.id },
       {
         currency: String(form.get('currency')) as 'USD',
-        per100Minor: Math.round(Number(form.get('per100')) * 100),
+        per100Minor: Math.round(Number(form.get('perCredit')) * 100) * 100,
         minCredits: Number(form.get('minCredits')),
         maxCredits: Number(form.get('maxCredits')),
         packages: ints(form.get('packages')),

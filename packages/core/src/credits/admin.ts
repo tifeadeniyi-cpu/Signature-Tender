@@ -368,7 +368,7 @@ export async function allowanceProposal(db: Database, actor: ActorContext) {
           monthlyCents: p.monthly ?? 0,
           current: settings.planAllowances[p.code] ?? 0,
           currentValueCents: Math.round((settings.planAllowances[p.code] ?? 0) * per),
-          // Whole dollars of the monthly price, rounded up, in credits ($9.99 -> 1,000 at $0.01).
+          // Whole dollars of the monthly price, rounded up, in credits ($9.99 -> 10 at $1.00).
           proposed: Math.ceil((p.monthly ?? 0) / 100) * Math.round(100 / per),
         })),
     };

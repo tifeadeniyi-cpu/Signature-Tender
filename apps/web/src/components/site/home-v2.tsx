@@ -203,8 +203,7 @@ export function HomeV2({
 }) {
   const creditValue = credits
     ? new Intl.NumberFormat('en-US', { style: 'currency', currency: credits.currency }).format(
-        // Value of 100 credits: referenceCents is the price of one credit in cents.
-        credits.referenceCents,
+        credits.referenceCents / 100,
       )
     : null;
   return (
@@ -447,7 +446,7 @@ export function HomeV2({
             <ul className="relative mt-4 flex flex-1 flex-col gap-2 text-sm text-white/90">
               {[
                 creditValue
-                  ? `100 credits = ${creditValue} ${credits!.currency}${localCurrency !== credits!.currency ? ' reference value' : ''} (or country equivalent)`
+                  ? `1 credit = ${creditValue} ${credits!.currency}${localCurrency !== credits!.currency ? ' reference value' : ''} (or country equivalent)`
                   : 'One balance for many services',
                 'Use credits across eligible document tools and eSignatures',
                 'See the credit cost before processing',

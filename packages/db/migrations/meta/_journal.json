@@ -442,6 +442,13 @@
       "when": 1798560015000,
       "tag": "0062_hundred_credits_per_dollar",
       "breakpoints": true
+    },
+    {
+      "idx": 63,
+      "version": "7",
+      "when": 1798560016000,
+      "tag": "0063_one_credit_per_dollar",
+      "breakpoints": true
     }
   ]
 }

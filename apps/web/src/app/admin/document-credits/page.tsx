@@ -139,7 +139,7 @@ export default async function AdminCreditsPage() {
           <thead className="text-xs text-slate-text">
             <tr>
               <th>Currency</th>
-              <th>100 credits</th>
+              <th>1 credit</th>
               <th>Min / max</th>
               <th>Packages</th>
               <th>Custom</th>
@@ -152,7 +152,7 @@ export default async function AdminCreditsPage() {
             {rates.map((r) => (
               <tr key={r.id} className="border-t border-border align-top">
                 <td className="py-2">{r.currency}</td>
-                <td>{formatCreditMoney(r.per100Minor, r.currency)}</td>
+                <td>{formatCreditMoney(Math.round(r.per100Minor / 100), r.currency)}</td>
                 <td>
                   {fmt(r.minCredits)} / {fmt(r.maxCredits)}
                 </td>
@@ -199,9 +199,9 @@ export default async function AdminCreditsPage() {
               </select>
             </label>
             <label className="flex flex-col gap-1">
-              Price of 100 credits (major units, e.g. 1.00)
+              Price of 1 credit (major units, e.g. 1.00)
               <input
-                name="per100"
+                name="perCredit"
                 defaultValue="1.00"
                 className="rounded border border-border px-2 py-1"
               />
@@ -285,8 +285,8 @@ export default async function AdminCreditsPage() {
           </table>
           <h3 className="mt-4 font-semibold">Monthly Document Credits per plan</h3>
           <p className="text-xs text-slate-text">
-            Empty means none. Model formula: monthly USD price × 100, rounded up (e.g. $9.99 → 1,000). Existing
-            subscribers receive a changed allowance from their next paid invoice.
+            Empty means none. Model formula: monthly USD price × 100, rounded up (e.g. $9.99 →
+            1,000). Existing subscribers receive a changed allowance from their next paid invoice.
           </p>
           <div className="mt-2 flex flex-wrap gap-3 text-sm">
             {PLAN_CODES.map((p) => (
