@@ -470,7 +470,11 @@ describe('dashboard and subscriptions', () => {
         ${JSON.stringify({ planAllowances: { dc_test_plan: 999 } })}::jsonb, 'test')
       on conflict (key) do update set value = excluded.value`);
     // Allowances are granted only once approved for the credit rate in force. The migrations
-    // approve the live rate, so clear that first (other test files may or may not have run).
+    // approve the live rate, so clear that first (other test files may or may not have run),
+    // and put the original back at the end.
+    const [savedApprovals] = (await ownerDb.db.execute(
+      sql`select value from app_config where key = ${PRICING_APPROVALS_KEY}`,
+    )) as unknown as { value: unknown }[];
     await ownerDb.db.execute(sql`
       insert into app_config (key, value, description) values (${PRICING_APPROVALS_KEY}, '{}'::jsonb, 'test')
       on conflict (key) do update set value = excluded.value`);
@@ -539,6 +543,10 @@ describe('dashboard and subscriptions', () => {
       await ownerDb.db.execute(
         sql`delete from app_config where key in (${CREDIT_SETTINGS_KEY}, ${PRICING_APPROVALS_KEY})`,
       );
+      if (savedApprovals)
+        await ownerDb.db.execute(sql`
+          insert into app_config (key, value, description) values (${PRICING_APPROVALS_KEY},
+            ${JSON.stringify(savedApprovals.value)}::jsonb, 'Pricing approvals')`);
     }
   });
 });

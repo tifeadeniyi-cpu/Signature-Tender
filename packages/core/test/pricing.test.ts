@@ -101,6 +101,8 @@ async function textPdf(pages: number, wordsPerPage = 5) {
   return d.save();
 }
 
+let savedConfig: { key: string; value: unknown; description: string | null }[] = [];
+
 async function setFlag(on: boolean) {
   await own.db.execute(
     sql`update feature_flags set enabled = ${on}, environments = ${on ? '{development,test,staging}' : '{}'}::text[] where key = 'universal_document_credits_enabled'`,
@@ -113,12 +115,20 @@ beforeAll(async () => {
   ws = (await createWorkspace(db, { userId: owner }, { name: 'Pricing Co' })).id;
   await own.db.execute(sql`insert into platform_admins (user_id, note) values (${admin}, 'test')`);
   await setFlag(true);
+  savedConfig = (await own.db.execute(
+    sql`select key, value, description from app_config where key in ('pricing.approvals', 'document_credits.settings')`,
+  )) as unknown as typeof savedConfig;
 });
 afterAll(async () => {
-  await setFlag(false);
+  // Put back the seeded state so later suites (and the e2e run on the same database) see it.
+  await setFlag(true);
   await own.db.execute(
     sql`delete from app_config where key in ('pricing.approvals', 'document_credits.settings')`,
   );
+  for (const row of savedConfig)
+    await own.db.execute(
+      sql`insert into app_config (key, value, description) values (${row.key}, ${JSON.stringify(row.value)}::jsonb, ${row.description})`,
+    );
   await close();
   await own.close();
 });

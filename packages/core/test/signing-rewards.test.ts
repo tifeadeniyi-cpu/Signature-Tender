@@ -154,12 +154,19 @@ const promotional = async (workspaceId: string) =>
     )
   )[0]!.n;
 
+let savedApprovals: { value: unknown } | undefined;
+
 beforeAll(async () => {
   sender = await makeUser('rw_sender');
   alice = await makeUser('rw_alice');
   bob = await makeUser('rw_bob');
   ws = (await createWorkspace(db, { userId: sender }, { name: 'Sender Co' })).id;
   aliceWs = (await createWorkspace(db, { userId: alice }, { name: 'Alice' })).id;
+  savedApprovals = (
+    (await own.db.execute(
+      sql`select value from app_config where key = 'pricing.approvals'`,
+    )) as unknown as { value: unknown }[]
+  )[0];
   // Rewards pay only once approved for the credit rate in force (Founder Admin).
   await own.db.execute(sql`
     insert into app_config (key, value, description)
@@ -171,6 +178,11 @@ beforeAll(async () => {
 });
 afterAll(async () => {
   await own.db.execute(sql`delete from app_config where key = 'pricing.approvals'`);
+  // Put back what the migrations seeded, for later suites and the e2e run on this database.
+  if (savedApprovals)
+    await own.db.execute(sql`
+      insert into app_config (key, value, description)
+      values ('pricing.approvals', ${JSON.stringify(savedApprovals.value)}::jsonb, 'Pricing approvals')`);
   await own.close();
   await close();
 });

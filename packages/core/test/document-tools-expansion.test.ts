@@ -133,7 +133,8 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await setFlag('universal_document_credits_enabled', false);
+  // Put back the seeded state so later suites (and the e2e run on the same database) see it.
+  await setFlag('universal_document_credits_enabled', true);
   await ownerDb.db.execute(
     sql`delete from app_config where key in ('document_tools.admin', 'providers.settings')`,
   );
