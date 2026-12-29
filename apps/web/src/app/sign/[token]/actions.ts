@@ -30,6 +30,7 @@ import {
   sendSenderNotice,
   type RequestContext,
 } from '@/lib/signing-mail';
+import { documentCreditsOn } from '@/lib/billing';
 
 export type SignResult = { ok: boolean; message?: string } | null;
 
@@ -274,6 +275,7 @@ export async function completeAction(
       // transaction; they are sent after this response so signing never waits on email.
       await finalizeRequest(db(), storage(), { token }, result.requestId, {
         appUrl: env().BETTER_AUTH_URL,
+        rewards: await documentCreditsOn(),
       });
       dispatchAfterResponse(result.requestId);
     }

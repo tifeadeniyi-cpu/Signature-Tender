@@ -7,6 +7,7 @@ import { dispatchNotifications } from '@/lib/notifications';
 import { runWebhookDispatch } from '@/lib/webhooks';
 import { integrationSecretsReady, runIntegrationJobQueue } from '@/lib/integrations';
 import { reconcileRevenue } from '@/lib/revenue-reconcile';
+import { documentCreditsOn } from '@/lib/billing';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -25,7 +26,10 @@ function authorized(req: Request) {
  * notifications sweep if the email provider is down.
  */
 async function retryFinishing() {
-  const runs = await retryFailedFinalizations(db(), storage(), { appUrl: env().BETTER_AUTH_URL });
+  const runs = await retryFailedFinalizations(db(), storage(), {
+    appUrl: env().BETTER_AUTH_URL,
+    rewards: await documentCreditsOn(),
+  });
   for (const r of runs) {
     if (!r.ok) continue;
     await dispatchNotifications({ requestId: r.requestId }).catch((err) =>
@@ -67,5 +71,10 @@ export async function GET(req: Request) {
     return { error: true };
   });
   console.log(JSON.stringify({ event: 'revenue.reconciliation', ...reconciliation }));
-  return Response.json({ webhooks: result ?? { skipped: true }, finishing, integrations, reconciliation });
+  return Response.json({
+    webhooks: result ?? { skipped: true },
+    finishing,
+    integrations,
+    reconciliation,
+  });
 }

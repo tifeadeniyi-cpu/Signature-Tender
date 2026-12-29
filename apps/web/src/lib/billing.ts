@@ -11,6 +11,16 @@ export async function paymentsAvailable(): Promise<boolean> {
 }
 
 /** Real (non-test) requests need both release flags: production signing and payments. */
+/**
+ * Document Credits are switched on in this environment. Sign-in signing rewards (paid in
+ * Document Credits) are issued only then, so production issues none until credits launch.
+ */
+export async function documentCreditsOn(): Promise<boolean> {
+  return isFeatureEnabled(db(), 'universal_document_credits_enabled', env().APP_ENV).catch(
+    () => false,
+  );
+}
+
 export async function liveSendingEnabled(): Promise<boolean> {
   const appEnv = env().APP_ENV;
   const [signing, payments] = await Promise.all([

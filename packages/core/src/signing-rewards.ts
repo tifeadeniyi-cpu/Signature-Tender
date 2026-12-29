@@ -272,7 +272,12 @@ export async function fulfillSigningRewards(
 }
 
 /** Pays rewards that were waiting for this person to have a workspace. */
-export async function retryPendingSigningRewards(db: Database, userId: string) {
+export async function retryPendingSigningRewards(
+  db: Database,
+  userId: string,
+  opts: { rewards?: boolean } = {},
+) {
+  if (opts.rewards === false) return { issued: 0 };
   const requests = await withBillingSystem(db, (tx) =>
     tx
       .selectDistinct({ id: schema.signingRewardEvents.requestId })

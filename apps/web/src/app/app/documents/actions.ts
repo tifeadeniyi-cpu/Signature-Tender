@@ -26,7 +26,7 @@ import { storage } from '@/lib/storage';
 import { sendInvitations } from '@/lib/signing-mail';
 import { dispatchAfterResponse } from '@/lib/notifications';
 import { db } from '@/lib/db';
-import { liveSendingEnabled } from '@/lib/billing';
+import { documentCreditsOn, liveSendingEnabled } from '@/lib/billing';
 import { requireUser, requireWorkspace, requestMeta } from '@/lib/session';
 import { toActionError, type ActionState } from '@/lib/action-result';
 import { startRequestCheckout } from '@/app/app/billing/actions';
@@ -365,6 +365,7 @@ export async function retryFinalizeAction(
   try {
     await finalizeRequest(db(), storage(), { actor: { userId: user.id } }, requestId, {
       appUrl: env().BETTER_AUTH_URL,
+      rewards: await documentCreditsOn(),
     });
     dispatchAfterResponse(requestId);
   } catch (err) {

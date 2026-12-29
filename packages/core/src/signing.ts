@@ -1975,7 +1975,8 @@ export async function finalizeRequest(
   storage: ObjectStorage,
   ctx: { token: string } | { actor: ActorContext },
   requestId: string,
-  opts: { appUrl?: string } = {},
+  /** rewards: false skips sign-in signing rewards (Document Credits switched off here). */
+  opts: { appUrl?: string; rewards?: boolean } = {},
 ): Promise<{
   invitations: Invitation[];
   senderEmail: string;
@@ -2266,9 +2267,10 @@ export async function finalizeRequest(
     });
     // Sign-in rewards are paid only now that the request is completed. A failure here never
     // undoes completion; the reward can be paid by a later retry (it is idempotent).
-    await fulfillSigningRewards(db, requestId).catch((e: unknown) =>
-      console.error('Signing reward fulfilment failed', requestId, e),
-    );
+    if (opts.rewards !== false)
+      await fulfillSigningRewards(db, requestId).catch((e: unknown) =>
+        console.error('Signing reward fulfilment failed', requestId, e),
+      );
     return done;
   } catch (err) {
     if (err instanceof AppError && err.message === 'already_completed')
@@ -2306,7 +2308,7 @@ export interface FinalizationRetry {
 export async function retryFailedFinalizations(
   db: Database,
   storage: ObjectStorage,
-  opts: { limit?: number; maxAttempts?: number; appUrl?: string } = {},
+  opts: { limit?: number; maxAttempts?: number; appUrl?: string; rewards?: boolean } = {},
 ): Promise<FinalizationRetry[]> {
   const queue = (await db.execute(
     sql`select * from st_finalization_retry_queue(${opts.limit ?? 10}, ${opts.maxAttempts ?? 3})`,
@@ -2324,7 +2326,7 @@ export async function retryFailedFinalizations(
         storage,
         { actor: { userId: q.sent_by } },
         q.request_id,
-        { appUrl: opts.appUrl },
+        { appUrl: opts.appUrl, rewards: opts.rewards },
       );
       out.push({
         requestId: q.request_id,

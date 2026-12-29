@@ -17,6 +17,7 @@ import { db } from '@/lib/db';
 import { clearReferralCookie, sendReferralNotices } from '@/lib/referrals';
 import { requireUser, requireWorkspace, requestMeta, WORKSPACE_COOKIE } from '@/lib/session';
 import { toActionError, type ActionState } from '@/lib/action-result';
+import { documentCreditsOn } from '@/lib/billing';
 
 const str = (fd: FormData, k: string) => String(fd.get(k) ?? '');
 
@@ -96,8 +97,8 @@ export async function createWorkspaceAction(
     console.error('Referral welcome credit failed', err);
   }
   // Sign-in signing rewards earned before this person had a workspace are paid now.
-  await retryPendingSigningRewards(db(), user.id).catch((err: unknown) =>
-    console.error('Pending signing rewards failed', err),
+  await retryPendingSigningRewards(db(), user.id, { rewards: await documentCreditsOn() }).catch(
+    (err: unknown) => console.error('Pending signing rewards failed', err),
   );
   redirect(welcome ? '/app?referral=welcome' : '/app');
 }

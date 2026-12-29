@@ -820,7 +820,10 @@ export async function signSelfDocument(
           .where(eq(schema.signingRequests.id, requestId!)),
       );
       if (r?.status !== 'completed')
-        await finalizeRequest(db, storage, { actor }, requestId, { appUrl: opts.appUrl });
+        await finalizeRequest(db, storage, { actor }, requestId, {
+          appUrl: opts.appUrl,
+          rewards: opts.creditsEnabled,
+        });
     } catch (err) {
       finalized = false;
       console.error('[self-sign] finalization failed; will retry', err);
