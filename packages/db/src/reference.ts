@@ -251,9 +251,9 @@ export const APP_CONFIG = [
   {
     key: 'legal.specialized_documents',
     value: {
-      version: 'draft-2026-11-12',
+      version: '2026-12-29',
       intro:
-        'DRAFT: pending attorney review. Some documents need formalities that electronic signing may not meet, such as witnesses, notarization or filing on paper. Do not send these here unless you have confirmed electronic signing is allowed for them.',
+        'Some documents need formalities that electronic signing may not meet, such as witnesses, notarization or filing on paper. Do not send these here unless you have confirmed electronic signing is allowed for them.',
       categories: [
         'Wills, codicils and testamentary trusts',
         'Adoption, divorce and other family law matters',

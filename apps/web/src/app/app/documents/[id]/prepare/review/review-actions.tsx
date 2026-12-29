@@ -1,13 +1,9 @@
 'use client';
 import { useState, useTransition } from 'react';
-import { PenLine, Send } from 'lucide-react';
+import { PenLine, Send, TriangleAlert } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Alert } from '@/components/ui/feedback';
-import {
-  deleteDraftAction,
-  sendTestAction,
-  sendLiveAction,
-} from '../../../actions';
+import { deleteDraftAction, sendTestAction, sendLiveAction } from '../../../actions';
 
 const NOT_READY = 'Fix the items listed above, then you can send.';
 
@@ -54,15 +50,21 @@ export function ReviewActions({
       ) : (
         <>
           {notice ? (
-            <div className="rounded-xl border border-warning/30 bg-warning-bg p-3 text-sm">
-              <p className="font-semibold text-heading">Check the document type</p>
-              <p className="mt-1">{notice.intro}</p>
-              <ul className="mt-2 list-disc pl-5 text-xs">
+            <div
+              role="group"
+              aria-labelledby="doc-type-title"
+              className="rounded-xl border-2 border-warning bg-warning-bg p-4 text-sm text-heading"
+            >
+              <p id="doc-type-title" className="flex items-center gap-2 font-semibold text-warning">
+                <TriangleAlert className="size-4 shrink-0" aria-hidden /> Check the document type
+              </p>
+              <p className="mt-2">{notice.intro}</p>
+              <ul className="mt-2 list-disc space-y-0.5 pl-5 text-xs">
                 {notice.categories.map((c) => (
                   <li key={c}>{c}</li>
                 ))}
               </ul>
-              <label className="mt-3 flex items-start gap-2 text-sm text-heading">
+              <label className="mt-3 flex items-start gap-2 border-t border-warning/30 pt-3 font-medium">
                 <input
                   type="checkbox"
                   className="mt-1 size-4"
